@@ -471,19 +471,82 @@ try {
   const reloadDeadline = Date.now() + 10000;
   do {
     installedUpgrade = (await cdp.send('Extensions.getExtensions')).extensions.find((extension) => extension.id === upgradeId);
-    if (installedUpgrade?.enabled && installedUpgrade.version === '0.2.7') break;
+    if (installedUpgrade?.enabled && installedUpgrade.version === '0.3.0') break;
     await new Promise((resolveWait) => setTimeout(resolveWait, 50));
   } while (Date.now() < reloadDeadline);
-  assert.ok(installedUpgrade?.enabled && installedUpgrade.version === '0.2.7', JSON.stringify(installedUpgrade));
+  assert.ok(installedUpgrade?.enabled && installedUpgrade.version === '0.3.0', JSON.stringify(installedUpgrade));
   const updatedPopup = await browser.newPage();
   sessions.push(updatedPopup);
   await updatedPopup.goto(`chrome-extension://${upgradeId}/extension/task.html`);
   const upgradedManifest = await updatedPopup.evaluate(() => chrome.runtime.getManifest());
-  assert.equal(upgradedManifest.version, '0.2.7');
+  assert.equal(upgradedManifest.version, '0.3.0');
   assert.ok(upgradedManifest.permissions.includes('offscreen'));
   assert.ok(upgradedManifest.permissions.includes('storage'));
   assert.ok(upgradedManifest.permissions.includes('debugger'));
   results.push({ scenario: 'file-only-upgrade', manifestReloadedOnNextOpen: true, offscreenPermissionRegistered: true });
+
+  // Verify copy-locked abort guard, Chinese UI, and Wiki subtree batch export in Chrome.
+  const authSource = await browser.newPage();
+  sessions.push(authSource);
+  await intercept(authSource);
+  scenario = 'copy-locked';
+  await authSource.goto(sourceURL);
+  const authSourceId = await task.evaluate(async (targetUrl) => {
+    const matches = await chrome.tabs.query({ url: 'https://fixture.feishu.cn/*' });
+    return matches.find((tab) => tab.url === targetUrl)?.id ?? matches.at(-1)?.id;
+  }, sourceURL);
+  assert.ok(Number.isInteger(authSourceId), 'Expected active Chrome tab ID for copy-locked / wiki-tree source tab.');
+  const taskBaseUrl = await task.evaluate(() => `${location.origin}/extension/task.html`);
+  // Leave the same-document URL first so task.mjs reloads with the new #tab= ID.
+  await task.goto('about:blank');
+  await task.goto(`${taskBaseUrl}#tab=${authSourceId}`);
+  await task.bringToFront();
+  await task.waitForFunction(() => !document.getElementById('export').disabled);
+  const downloadsBeforeLock = (await task.evaluate(() => chrome.downloads.search({}))).length;
+  await task.click('#export');
+  await task.waitForFunction(() => !document.getElementById('export').disabled && document.getElementById('status').classList.contains('error'), { timeout: 15000 });
+  assert.match(await task.$eval('#status', (el) => el.textContent), /only exports documents you have permission to copy or export/i);
+  assert.equal((await task.evaluate(() => chrome.downloads.search({}))).length, downloadsBeforeLock);
+  results.push({ scenario: 'copy-locked-guard', abortedWithoutDownload: true });
+
+  scenario = 'wiki-tree';
+  await task.click('#settings-open');
+  await task.select('#setting-language', 'zh');
+  await task.select('#setting-format', 'zip');
+  await task.click('#settings-save');
+  await task.waitForFunction(() => document.getElementById('settings-status').textContent.includes('已保存'));
+  await task.click('#settings-back');
+
+  await authSource.goto('https://fixture.feishu.cn/wiki/WikiRoot');
+  await task.waitForFunction(() => !document.getElementById('wiki-scope-row').hidden && !document.getElementById('export').disabled, { timeout: 10000 });
+  await task.select('#export-scope', 'wiki-tree');
+  await task.setViewport({ width: 390, height: 844 });
+  assert.equal(await task.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  await task.screenshot({ path: resolve(output, 'popup-zh-ready.png'), fullPage: true });
+
+  await task.click('#export');
+  await task.waitForFunction(() => !document.getElementById('export').disabled && document.getElementById('status').textContent.includes('ZIP 已保存'), { timeout: 30000 });
+  await task.screenshot({ path: resolve(output, 'popup-zh-wiki-done.png'), fullPage: true });
+  await task.setViewport({ width: 1100, height: 900 });
+  const wikiZip = await task.evaluate(async () => (await chrome.downloads.search({ orderBy: ['-startTime'], limit: 1 }))[0]);
+  const wikiArchive = unzipSync(new Uint8Array(await readFile(wikiZip.filename)));
+  const wikiEntries = Object.keys(wikiArchive);
+  assert.ok(wikiEntries.includes('产品团队知识库 (Wiki)/INDEX.md'));
+  assert.ok(wikiEntries.some((name) => name.endsWith('入职指南（测试样本）.md')));
+  assert.ok(wikiEntries.some((name) => name.endsWith('/assets/image-1.png')));
+  assert.ok(!wikiEntries.some((name) => name.includes('保密制度')));
+  const wikiReportKey = '产品团队知识库 (Wiki)/export-report.json';
+  assert.ok(wikiEntries.includes(wikiReportKey));
+  const wikiReport = JSON.parse(new TextDecoder().decode(wikiArchive[wikiReportKey]));
+  assert.equal(wikiReport.documents.length, 3);
+  assert.equal(wikiReport.documents.find((d) => d.operationalStatus === 'restricted')?.title, '保密制度（禁止复制）');
+  results.push({ scenario: 'wiki-tree-zh-ui', zipFiles: wikiEntries.length, authorizedExported: 2, restrictedSkipped: 1, zhViewportNoOverflow: true });
+
+  await task.click('#settings-open');
+  await task.select('#setting-language', 'auto');
+  await task.click('#settings-save');
+  await task.waitForFunction(() => document.getElementById('settings-status').textContent.startsWith('Settings saved'));
+  await task.click('#settings-back');
   assert.ok(csrfChecked >= 2);
   assert.deepEqual(errors, []);
   const launchArgs = browser.process().spawnargs;

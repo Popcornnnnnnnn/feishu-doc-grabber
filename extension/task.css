@@ -70,6 +70,8 @@ button.secondary:not(:disabled):active { background: var(--group); }
 .format strong { font-size: 12px; font-weight: 600; }
 .format p { margin: 2px 0 0; color: var(--muted); font-size: 11px; }
 .format-tag { margin-left: auto; padding: 2px 5px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; font-size: 10px; flex: none; }
+.scope-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; border-top: 1px solid var(--line); padding-top: 9px; margin-top: 9px; font-size: 12px; }
+.scope-row select { max-width: 215px; }
 .destination { border-top: 1px solid var(--line); padding-top: 9px; margin: 9px 0 0; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 #next-source { margin-top: 9px; }
 .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 7px; margin-top: 14px; }

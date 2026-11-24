@@ -3,10 +3,10 @@ import { validateDocumentURL } from './exporter.mjs';
 // Runs in the source tab's isolated world. Session cookies stay in Chrome.
 // Only these read endpoints are exposed; this is not an arbitrary request bridge.
 async function readFromPage(expectedOrigin, url, options, requestId) {
-  const allowed = /^\/space\/api\/(?:wiki\/v2\/tree\/get_node\/?|docx\/pages\/client_vars|comment\/(?:commentid\/all|batch)|v3\/sheet\/(?:resource\/?|client_vars|formula\/data_block)|bitable\/[^/]+\/tablesv3\/?|v1\/bitable\/[^/]+\/records)$/;
+  const allowed = /^\/space\/api\/(?:wiki\/v2\/tree\/(?:get_node|get_info|get_node_child)\/?|docx\/pages\/client_vars|comment\/(?:commentid\/all|batch)|v3\/sheet\/(?:resource\/?|client_vars|formula\/data_block)|bitable\/[^/]+\/tablesv3\/?|v1\/bitable\/[^/]+\/records)$/;
   const target = new URL(url);
   if (location.origin !== expectedOrigin || target.origin !== expectedOrigin
-      || (!/^\/(docx|wiki|docs)\/[A-Za-z0-9]+\/?$/.test(target.pathname) && !allowed.test(target.pathname))) {
+      || (!/^\/(docx|wiki|docs|base)\/[A-Za-z0-9]+\/?$/.test(target.pathname) && !allowed.test(target.pathname))) {
     throw new Error('The source tab changed or the request is outside this document site.');
   }
   if (options.method === 'POST' && !/^\/space\/api\/(comment\/|v3\/sheet\/|bitable\/[^/]+\/tablesv3)/.test(target.pathname)) {

@@ -44,15 +44,12 @@ Chrome and the source document must remain open during an export.
 
 ## Preview scope
 
-- One current document at a time; SSR block data with pagination, native tables,
-  images, native file attachments, comments, embedded structured sheets,
-  whiteboards captured as page screenshots (Chrome Debugger element capture,
-  visible-tab crop as fallback; failures are reported, never silent), and
-  Bitable wiki nodes exported as one CSV per data table.
-- 100 MB of uncompressed files per export. Oversized or unavailable resources
-  are reported as missing; they never silently count as complete.
-- Whiteboard structured shapes, DOM-only documents, PDF, knowledge-base traversal,
-  persistent queues and resume-after-browser-close are not included yet.
+- Current Feishu/Lark document or **Wiki subtree** (up to 30 authorized nodes per batch, creating numbered folders, `INDEX.md`, localized images/attachments, and `export-report.json`).
+- **Authorized-access guard:** stops immediately if document metadata marks copying, exporting, or downloading as disabled (`禁止复制`/`禁止下载`). Does not bypass permissions.
+- Bilingual **Simplified Chinese & English** UI (`Auto`, `简体中文`, `English` in Settings).
+- SSR block data with pagination, native tables, images, native file attachments, comments, embedded structured sheets, whiteboards captured as page screenshots (Chrome Debugger element capture, visible-tab crop as fallback; failures are reported, never silent), and Bitable wiki nodes exported as one CSV per data table.
+- 100 MB of uncompressed files per export. Oversized or unavailable resources are reported as missing; they never silently count as complete.
+- Whiteboard structured shapes, DOM-only documents, PDF, persistent queues, and resume-after-browser-close are not included yet.
 - `complete` means all checked dimensions passed. `degraded` means a dimension
   could not be verified. `incomplete` means content is known to be missing.
 - A downloaded ZIP is not proof of content completeness: read the result checks.

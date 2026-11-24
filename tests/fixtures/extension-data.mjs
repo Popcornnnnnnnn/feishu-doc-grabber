@@ -17,7 +17,38 @@ export function fixtureData() {
 }
 export function responseFor(url, { scenario = 'complete' } = {}) {
   const target = new URL(url);
+  if (target.pathname.startsWith('/space/api/wiki/v2/tree/get_node_child')) {
+    return { type: 'application/json', body: JSON.stringify({ code: 0, data: { items: [] } }) };
+  }
+  if (target.pathname.startsWith('/space/api/wiki/v2/tree/get_info')) {
+    return {
+      type: 'application/json',
+      body: JSON.stringify({
+        code: 0,
+        data: {
+          tree: {
+            nodes: {
+              WikiRoot: { wiki_token: 'WikiRoot', title: '产品团队知识库', obj_type: 22, obj_token: 'DocRoot', has_child: true },
+              WikiChild1: { wiki_token: 'WikiChild1', title: '入职指南（测试样本）', obj_type: 22, obj_token: 'DocChild1', has_child: false },
+              WikiLockedChild: { wiki_token: 'WikiLockedChild', title: '保密制度（禁止复制）', obj_type: 22, obj_token: 'DocLocked', has_child: false },
+            },
+            child_map: { WikiRoot: ['WikiChild1', 'WikiLockedChild'] },
+          },
+        },
+      }),
+    };
+  }
   if (target.pathname.startsWith('/space/api/wiki/v2/tree/get_node')) {
+    const token = target.searchParams.get('wiki_token');
+    if (scenario === 'wiki-tree' || ['WikiRoot', 'WikiChild1', 'WikiLockedChild'].includes(token)) {
+      const map = {
+        WikiRoot: { space_id: 'spcDemo', wiki_token: 'WikiRoot', obj_type: 22, obj_token: 'DocRoot', title: '产品团队知识库', has_child: true },
+        WikiChild1: { space_id: 'spcDemo', wiki_token: 'WikiChild1', obj_type: 22, obj_token: 'DocChild1', title: '入职指南（测试样本）', has_child: false },
+        WikiLockedChild: { space_id: 'spcDemo', wiki_token: 'WikiLockedChild', obj_type: 22, obj_token: 'DocLocked', title: '保密制度（禁止复制）', has_child: false },
+      };
+      const hit = map[token] || map.WikiRoot;
+      return { type: 'application/json', body: JSON.stringify({ code: 0, data: hit }) };
+    }
     const objType = ['bitable-node', 'bitable'].includes(scenario) ? 8 : 22;
     return { type: 'application/json', body: JSON.stringify({ code: 0, data: { obj_type: objType, obj_token: scenario === 'bitable' ? 'BitableApp' : 'ExtensionFixture', title: '任务管理' } }) };
   }
@@ -65,6 +96,16 @@ export function responseFor(url, { scenario = 'complete' } = {}) {
   if (target.pathname.startsWith('/docx/') || target.pathname.startsWith('/wiki/') || target.pathname.startsWith('/docs/')) {
     const data = fixtureData();
     if (target.pathname === '/docx/SecondFixture') data.meta_map.page.title = 'Second document';
+    if (target.pathname === '/wiki/WikiRoot') data.meta_map.page.title = '产品团队知识库';
+    if (target.pathname === '/wiki/WikiChild1') {
+      data.meta_map.page.title = '入职指南（测试样本）';
+      data.block_map.intro = paragraph('intro', 'CHILD-DOC-SENTINEL');
+    }
+    if (target.pathname === '/wiki/WikiLockedChild' || scenario === 'copy-locked') {
+      data.meta_map.page.title = target.pathname === '/wiki/WikiLockedChild' ? '保密制度（禁止复制）' : 'Locked document';
+      data.actions = { copy: false, export: false };
+      data.block_map.intro = paragraph('intro', 'SHOULD-NEVER-EXPORT');
+    }
     if (scenario === 'unknown-pagination') { delete data.has_more; data.next_cursors = []; }
     if (scenario === 'missing-block') data.block_map.page.data.children.push('missing-paragraph');
     if (scenario === 'whiteboard') {

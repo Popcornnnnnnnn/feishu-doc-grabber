@@ -1,4 +1,4 @@
-import { exportDocument } from './exporter.mjs';
+import { exportDocument, exportWikiTree } from './exporter.mjs';
 import { createBrowserTransport } from './browser-transport.mjs';
 import { normalizeSettings, downloadPath } from './settings.mjs';
 
@@ -98,7 +98,7 @@ async function saveAgain() {
   } catch (error) { reportFailure(error, signal); }
   finally { controller = null; }
 }
-async function run(source, signal) {
+async function run(source, signal, mode = 'single') {
   try {
     const bridge = {
       read: (tabId, origin, url, options, requestId) => service('read', { tabId, origin, url, options, requestId }),
@@ -106,7 +106,9 @@ async function run(source, signal) {
       capture: (tabId, board) => service('capture', { tabId, board }),
       bitableTables: (tabId) => service('bitable-tables', { tabId }),
     };
-    const result = await exportDocument({
+    const useWikiTree = mode === 'wiki-tree' && new URL(source.url).pathname.startsWith('/wiki/');
+    const runExport = useWikiTree ? exportWikiTree : exportDocument;
+    const result = await runExport({
       url: source.url, signal, transport: createBrowserTransport(source.id, source.url, signal, bridge),
       captureBoards: state.settings.whiteboards !== 'off',
       progress: ({ fraction, message }) => publish({ progress: fraction, message }),
@@ -136,9 +138,9 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
         archiveURL = null;
         exportedFiles = null;
         controller = new AbortController();
-        state = { id: crypto.randomUUID(), source: message.source, settings: normalizeSettings(message.settings), savedFiles: 0, status: 'running', progress: 0, message: 'Starting export…', result: null, canDownload: false, downloadId: null };
+        state = { id: crypto.randomUUID(), source: message.source, mode: message.mode === 'wiki-tree' ? 'wiki-tree' : 'single', settings: normalizeSettings(message.settings), savedFiles: 0, status: 'running', progress: 0, message: 'Starting export…', result: null, canDownload: false, downloadId: null };
         publish({});
-        void run(message.source, controller.signal);
+        void run(message.source, controller.signal, state.mode);
         break;
       case 'cancel':
         if (state?.status === 'running' || (state?.status === 'saving' && state.settings.format === 'folder')) { controller?.abort(); publish({ message: 'Cancelling…' }); }
