@@ -3,6 +3,10 @@
   "version": "1.4.1",
   "private": false,
   "description": "Local, integrity-aware Feishu and Lark document exporter",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Popcornnnnnnnn/feishu-doc-grabber.git"
+  },
   "bin": {
     "feishu-grab": "./cli.mjs",
     "feishu-grab-mcp": "./mcp/server.mjs",
