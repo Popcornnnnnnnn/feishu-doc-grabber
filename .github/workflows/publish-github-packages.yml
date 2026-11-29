@@ -1,0 +1,67 @@
+name: Publish to GitHub Packages (npm)
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag or ref to publish (defaults to latest commit on branch)
+        required: false
+        type: string
+
+concurrency:
+  group: npm-gh-packages-${{ inputs.tag || github.event.release.tag_name || github.ref_name }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  publish:
+    runs-on: macos-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.tag || github.event.release.tag_name || github.ref_name }}
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+          registry-url: "https://npm.pkg.github.com"
+          scope: "@popcornnnnnnnn"
+
+      - run: npm ci --ignore-scripts
+      - run: npm test
+
+      - name: Stage scoped package and publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          stage_dir="$(mktemp -d)"
+          trap 'rm -rf "$stage_dir"' EXIT
+          tarball="$(npm pack --ignore-scripts --pack-destination "$stage_dir" | tail -n 1)"
+          tar -xzf "${stage_dir}/${tarball}" -C "$stage_dir"
+          node --input-type=module - "${stage_dir}/package/package.json" <<'JS'
+          import { readFileSync, writeFileSync } from 'node:fs';
+          const pkgPath = process.argv[2];
+          const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
+          pkg.name = '@popcornnnnnnnn/feishu-doc-grabber';
+          pkg.repository = {
+            type: 'git',
+            url: 'https://github.com/Popcornnnnnnnn/feishu-doc-grabber.git',
+          };
+          pkg.publishConfig = {
+            registry: 'https://npm.pkg.github.com',
+          };
+          writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n');
+          JS
+          version="$(node -p "JSON.parse(require('fs').readFileSync('${stage_dir}/package/package.json','utf8')).version")"
+          if npm view "@popcornnnnnnnn/feishu-doc-grabber@${version}" version --registry=https://npm.pkg.github.com >/dev/null 2>&1; then
+            echo "Already published @popcornnnnnnnn/feishu-doc-grabber@${version}"
+            exit 0
+          fi
+          npm publish "${stage_dir}/package" --ignore-scripts

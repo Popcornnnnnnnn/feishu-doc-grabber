@@ -34,3 +34,7 @@ depend on the developer's checkout or modify shell config files.
 Homebrew installation, CLI tests, and `doctor` connection checks do not prove live
 Feishu compatibility. Verify a real read-only export and its integrity report separately
 after Chrome permissions are available; never create test documents in a company tenant.
+
+## GitHub Packages (npm)
+
+The `Publish to GitHub Packages (npm)` workflow (`.github/workflows/publish-github-packages.yml`) also publishes `@popcornnnnnnnn/feishu-doc-grabber` to `https://npm.pkg.github.com` on published releases or manual dispatch (`tag`). Installing from GitHub's npm registry requires configuring `@popcornnnnnnnn:registry=https://npm.pkg.github.com` and a GitHub PAT with `read:packages` in `~/.npmrc`.
