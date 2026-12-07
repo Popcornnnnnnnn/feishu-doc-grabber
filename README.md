@@ -2,7 +2,23 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-A command-line exporter for Feishu/Lark documents. On macOS, `feishu-grab` reuses the sign-in in your everyday Google Chrome. It runs through Chrome's AppleScript interface and requires no browser extension, copied profile, remote-debugging port, or separate sign-in.
+A local-first Feishu/Lark document exporter, search CLI, and MCP server (`feishu-grab` + `feishu-grab-mcp`). On macOS, it reuses your everyday Google Chrome sign-in through AppleScript — no browser extension, copied profile, remote-debugging port, or separate login required.
+
+- **Zero-friction Chrome export:** Export `/docx/`, `/wiki/`, and `/docs/` links (or the active Chrome tab) to Markdown + local assets with strict completeness verdicts (`complete` / `degraded` / `incomplete`) and `feishu-grab retry`.
+- **Signed-in document & wiki search:** `feishu-grab search` searches only your accessible documents and wikis (never chat messages), preferring BrowserOS neo when running.
+- **Built-in MCP server (`feishu-grab-mcp`):** Exposes `feishu_search`, `feishu_read`, and `feishu_export` over stdio for Claude Code, Codex, Cursor, and other MCP clients.
+- **Extra surfaces when needed:** Also ships an isolated-browser PDF/HTML mode, a Chrome extension preview, and a self-contained macOS app.
+
+## Install with your AI agent
+
+Skip manual Homebrew taps, Chrome Apple Events permissions, and MCP config — send this to **Claude Code, Codex, Cursor, or any coding agent**:
+
+```text
+Install and set up https://github.com/Popcornnnnnnnn/feishu-doc-grabber on my Mac. Follow its README: install Popcornnnnnnnn/tap/feishu-grab via Homebrew, optionally register feishu-grab-mcp in my MCP client, pause only when I need to enable Chrome's "Allow JavaScript from Apple Events" or macOS Automation permission, and verify with `feishu-grab doctor`.
+```
+
+<details>
+<summary><strong>Manual install, CLI reference, MCP config &amp; build options (for agents or manual setup)</strong></summary>
 
 ## Install
 
@@ -209,6 +225,8 @@ feishu-grab <url> --browser isolated --render-fallback
 On macOS this option may activate Chrome for Testing. Explicit `--format pdf`, `--format html`, and `--format capture` operations also require rendering. `--allow-focus` remains as a compatibility alias for `--render-fallback`.
 
 The real-document compatibility matrix is documented in [Feishu Export Test Corpus](TEST-CORPUS.md); implementation notes are in [PLAN.md](PLAN.md).
+
+</details>
 
 
 <!-- workspace-maintenance:start -->

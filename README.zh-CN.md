@@ -2,7 +2,23 @@
 
 [English](README.md) · **简体中文**
 
-面向飞书 / Lark 文档的命令行导出工具。在 macOS 上，`feishu-grab` 会直接复用你日常使用的 Google Chrome 登录态。它通过 Chrome 的 AppleScript 接口运行，无需安装浏览器扩展、复制配置目录、开启远程调试端口或重新登录。
+本地优先的飞书 / Lark 文档导出 CLI、搜索工具与 MCP 服务器（`feishu-grab` + `feishu-grab-mcp`）。在 macOS 上直接复用你日常 Google Chrome 的登录态，无需安装浏览器扩展、复制配置目录、开启远程调试端口或重新登录。
+
+- **零折腾复用 Chrome 导出**：支持 `/docx/`、`/wiki/`、`/docs/` 链接及当前活动标签页导出为 Markdown + 本地资源，附带严格完整性判定（`complete` / `degraded` / `incomplete`）与一键 `feishu-grab retry`。
+- **文档与知识库检索**：`feishu-grab search` 仅检索你账号可见的文档与知识库（绝不触碰聊天消息），运行 BrowserOS neo 时优先后台执行、不打扰日常浏览器。
+- **内置 MCP 服务器（`feishu-grab-mcp`）**：通过 stdio 暴露 `feishu_search`、`feishu_read`、`feishu_export`，可直接接入 Claude Code、Codex、Cursor 等客户端。
+- **按需扩展形态**：同时提供隔离浏览器 PDF/HTML 模式、Chrome 扩展预览版与独立 macOS 应用。
+
+## 让 AI Agent 帮你安装
+
+不用手动配 Homebrew、Chrome 权限和 MCP 配置——直接把下面这段话发给 **Claude Code、Codex、Cursor 或任意编程 Agent**：
+
+```text
+帮我在 Mac 上安装并配置 https://github.com/Popcornnnnnnnn/feishu-doc-grabber。按仓库里的 README.zh-CN.md 执行：通过 Homebrew 安装 Popcornnnnnnnn/tap/feishu-grab，如我需要顺便把 feishu-grab-mcp 接入我的 MCP 客户端，只在需要我开启 Chrome「允许 Apple 事件中的 JavaScript」或 macOS 自动化权限时提示我，最后跑通 `feishu-grab doctor` 验证。
+```
+
+<details>
+<summary><strong>手动安装步骤、CLI 命令参考、MCP 配置与构建说明（供 Agent 或手动排查参考）</strong></summary>
 
 ## 安装
 
@@ -191,6 +207,8 @@ feishu-grab <url> --browser isolated --render-fallback
 在 macOS 上，该选项可能会激活 Chrome for Testing。显式执行 `--format pdf`、`--format html` 与 `--format capture` 时同样需要渲染能力。`--allow-focus` 作为 `--render-fallback` 的兼容别名予以保留。
 
 真实文档兼容性矩阵记录在 [飞书导出测试语料库](TEST-CORPUS.md)；实现笔记见 [PLAN.md](PLAN.md)。
+
+</details>
 
 
 <!-- workspace-maintenance:start -->
