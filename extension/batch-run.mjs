@@ -50,7 +50,10 @@ export function createBatch(catalog, selected, write) {
   if (!plan.length) throw new Error('Select at least one file.');
   const results = new Map();
   const excluded = catalog.rows.filter(row => !row.folder && row.blocked).map(({ title, path, blocked }) => ({ title, path, blocked }));
-  const pending = () => plan.filter(row => !['complete', 'restricted'].includes(results.get(row.id)?.status));
+  const pending = () => plan.filter(row => {
+    const result = results.get(row.id);
+    return !result || result.retryable;
+  });
 
   async function report() {
     const documents = plan.map(({ id, path, title, url }) => ({ path, title, url, status: 'pending', ...results.get(id) }));
@@ -82,7 +85,11 @@ export function createBatch(catalog, selected, write) {
         const tick = (fraction = 0) => progress({ id, title, index: i + 1, total: queue.length, fraction: (i + fraction) / queue.length });
         tick();
         try {
-          if (!row || row.url !== original.url || row.kind !== original.kind || row.objectToken !== original.objectToken || row.blocked) throw new ExportRestrictedError();
+          if (!row || row.url !== original.url || row.kind !== original.kind || row.objectToken !== original.objectToken) {
+            throw new Error('The selected file is missing or has changed. Check the source before retrying.');
+          }
+          if (row.blocked === 'restricted') throw new ExportRestrictedError();
+          if (row.blocked) throw new Error('The file format or access could not be verified.');
           const result = await exportDocument({
             url: row.url, batchNode: row, transport, captureBoards: false, signal,
             progress: ({ fraction }) => tick(fraction * 0.8),
@@ -94,10 +101,15 @@ export function createBatch(catalog, selected, write) {
             await write(`${path}/${name}`, bytes);
             tick(0.8 + 0.2 * (j + 1) / files.length);
           }
-          results.set(id, { status: integrity.verdict, output: path + '/' + output, operationalStatus, integrity, issues });
+          // Keep integrity separate from whether another folder attempt can help.
+          const retryable = integrity.checks.some(({ name, status }) =>
+            (status === 'fail' && ['pagination', 'images', 'attachments', 'sheetFallbacks', 'tables', 'block_structure'].includes(name))
+            || (name === 'comments' && integrity.evidence.comments?.status === 'failed' && !integrity.evidence.comments.denied));
+          results.set(id, { status: integrity.verdict, retryable, output: path + '/' + output, operationalStatus, integrity, issues });
         } catch (error) {
           signal.throwIfAborted();
-          results.set(id, { status: error instanceof ExportRestrictedError ? 'restricted' : 'failed', issues: [error.message] });
+          const restricted = error instanceof ExportRestrictedError;
+          results.set(id, { status: restricted ? 'restricted' : 'failed', retryable: !restricted, issues: [error.message] });
         }
         tick(1);
       }

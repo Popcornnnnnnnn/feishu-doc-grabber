@@ -86,7 +86,7 @@ export function createBrowserTransport(tabId, source, signal, bridge = { read: r
         signal.throwIfAborted();
         if (!result || result.error) throw new Error(result?.error || 'Could not read the source tab. Reopen the document and try again.');
         if (result.status === 401) throw new Error('Your session expired. Sign in to Feishu in the source tab and try again.');
-        if (result.status === 403) throw new Error('You do not have permission to export this content.');
+        if (result.status === 403) throw new DOMException('You do not have permission to export this content.', 'NotAllowedError');
         if (result.status < 200 || result.status >= 300) throw new Error(`Document request failed (HTTP ${result.status}).`);
         if (new URL(result.url).origin !== sourceURL.origin) throw new Error('Sign in to Feishu in the source tab and try again.');
         return result.text;

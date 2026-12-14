@@ -189,7 +189,11 @@ export async function exportDocument({ url: value, transport, batchNode, capture
   const json = async (path, options) => {
     let payload;
     try { payload = JSON.parse(await request(path, options)); }
-    catch (error) { signal.throwIfAborted(); throw new Error(error instanceof SyntaxError ? 'Feishu returned a sign-in page or an unreadable response.' : error.message); }
+    catch (error) {
+      signal.throwIfAborted();
+      if (error instanceof SyntaxError) throw new Error('Feishu returned a sign-in page or an unreadable response.');
+      throw error;
+    }
     if (payload.code !== 0) throw new Error(`Feishu request failed (code ${payload.code ?? 'unknown'}): ${String(payload.msg || 'Access unavailable').slice(0, 160)}`);
     return payload;
   };
@@ -323,7 +327,7 @@ export async function exportDocument({ url: value, transport, batchNode, capture
   stage(0.4, 'Reading comments');
   let threads = [];
   let commentStatus = 'unknown';
-  let commentError;
+  let commentError, commentDenied = false;
   if (objToken) {
     try {
       const options = { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' } };
@@ -339,7 +343,13 @@ export async function exportDocument({ url: value, transport, batchNode, capture
         }
       }
       commentStatus = 'checked';
-    } catch (error) { signal.throwIfAborted(); commentStatus = 'failed'; commentError = error.message; issues.push(`Comments: ${commentError}`); }
+    } catch (error) {
+      signal.throwIfAborted();
+      commentStatus = 'failed';
+      commentDenied = error.name === 'NotAllowedError';
+      commentError = error.message;
+      issues.push(`Comments: ${commentError}`);
+    }
   }
   const pageId = Object.entries(data.block_map).find(([, block]) => block.data?.type === 'page')?.[0];
   threads.forEach((thread, index) => {
@@ -381,7 +391,9 @@ export async function exportDocument({ url: value, transport, batchNode, capture
   let boardsExported = 0;
   const boardCaptures = [];
   if (parsed.whiteboards.length && !captureBoards) {
-    issues.push('Whiteboard screenshots are disabled in settings; boards are marked as missing.');
+    issues.push(batchNode
+      ? 'Folder export cannot capture whiteboards. Open the document and use single-page export with screenshots enabled.'
+      : 'Whiteboard screenshots are disabled in settings; boards are marked as missing.');
   }
   for (const [index, item] of parsed.whiteboards.entries()) {
     if (!captureBoards) break;
@@ -411,7 +423,7 @@ export async function exportDocument({ url: value, transport, batchNode, capture
       whiteboards: { expected: parsed.whiteboards.length, exported: boardsExported }, sheetFallbacks: { expected: sheetFallbacks.length, exported: 0 },
       structuredSheets: { expected: parsed.sheets.length, exported: structuredSheets.length, formulaExpressionsMissing: structuredSheets.reduce((sum, sheet) => sum + sheet.formulaExpressionsMissing, 0), mergedRanges: structuredSheets.reduce((sum, sheet) => sum + sheet.merges.length, 0) },
     },
-    comments: { status: commentStatus, error: commentError, ...commentStats(threads) },
+    comments: { status: commentStatus, error: commentError, denied: commentDenied, ...commentStats(threads) },
     unknownBlocks: parsed.stats.unknownBlocks, blocks: parsed.stats.blocks, blockTypes: parsed.stats.types,
     renderability: { status: 'checked', markdownImagesInHtmlTables: countMarkdownImagesInHtmlTables(body) },
   });

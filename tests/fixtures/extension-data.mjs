@@ -43,7 +43,11 @@ export function responseFor(url, { scenario = 'complete' } = {}) {
   if (target.pathname === '/docx/Two' && scenario === 'drive-retry') return { status: 503, body: '{}' };
 
   if (target.pathname.startsWith('/space/api/wiki/v2/tree/get_node_child')) {
-    return { type: 'application/json', body: JSON.stringify({ code: 0, data: { items: [] } }) };
+    const next = target.searchParams.get('page_token');
+    const data = next === 'tail'
+      ? { items: ['WikiLockedChild'], has_more: false }
+      : { items: ['WikiChild1'], has_more: true, next_page_token: 'tail' };
+    return { type: 'application/json', body: JSON.stringify({ code: 0, data }) };
   }
   if (target.pathname.startsWith('/space/api/wiki/v2/tree/get_info')) {
     return {
@@ -57,7 +61,7 @@ export function responseFor(url, { scenario = 'complete' } = {}) {
               WikiChild1: { wiki_token: 'WikiChild1', title: '入职指南（测试样本）', actions: reader, obj_type: 22, obj_token: 'DocChild1', has_child: false },
               WikiLockedChild: { wiki_token: 'WikiLockedChild', title: '保密制度（禁止复制）', actions: reader, obj_type: 22, obj_token: 'DocLocked', has_child: false },
             },
-            child_map: { WikiRoot: ['WikiChild1', 'WikiLockedChild'] },
+            child_map: { WikiRoot: ['WikiChild1'] },
           },
         },
       }),

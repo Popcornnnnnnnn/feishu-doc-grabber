@@ -35,7 +35,8 @@ do not match a date range. Preview a row to inspect its permissions and path.
   flags, unsupported types and restrictions are shown separately. Some sites
   omit grants from directory metadata, which can leave no files selectable.
   Bitable CSV needs a declared table list. Whiteboards requiring the individual
-  page are reported as missing. No permission changes are made.
+  page are reported as missing. Open the original document and use single-page
+  export with screenshots enabled to capture them. No permission changes are made.
 - A missing branch, cursor loop, unread Wiki page of results, or safety limit
   (5,000 entries or 50 levels) blocks the selection until a complete rescan.
   The separate quick Wiki export remains limited to 30 entries and reports
@@ -46,7 +47,9 @@ do not match a date range. Preview a row to inspect its permissions and path.
   bytes for SHA-256 verification. Read `INDEX.md`, `export-report.json` and each
   document's integrity checks. The batch verdict covers the selection only.
 - Stop or retry in the same tab. Retry checks the listing and grants again,
-  skips verified or restricted items and keeps the original paths. Edited files
+  skips verified files and permanent limitations such as unsupported whiteboards,
+  and keeps the original paths. A missing or moved document stays retryable,
+  while a revoked grant stops further attempts for that document. Edited files
   are left untouched. Starting a new export or closing the tab ends this retry
   session. No folder handle or queue is stored across sessions. Cross-document
   links still target Feishu.

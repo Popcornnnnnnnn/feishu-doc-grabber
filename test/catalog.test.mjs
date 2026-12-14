@@ -16,7 +16,7 @@ function run(count, children) {
     const token = u.searchParams.get('wiki_token');
     if (u.pathname.endsWith('/get_info/')) {
       const child_map = children ? {} : { WikiRoot: Object.keys(nodes) };
-      return JSON.stringify({ code: 0, data: { tree: { nodes, child_map } } });
+      return JSON.stringify({ code: 0, data: { tree: { nodes, child_map, has_more: false } } });
     }
     if (u.pathname.endsWith('/get_node_child/')) return JSON.stringify({ code: 0, data: children(Object.values(nodes)) });
     if (u.pathname.endsWith('/get_node/') && nodes[token]) return JSON.stringify({ code: 0, data: nodes[token] });
@@ -117,4 +117,92 @@ test('cancellation reports pending work, only incomplete items are resumed', asy
   assert.deepEqual(batch.pending().map(r => r.id), ['Two']);
   await batch.run({ source, transport, signal: new AbortController().signal, progress: () => {} });
   assert.equal(report().scope.verdict, 'complete');
+});
+
+async function scanWikiPages(childPage, cached = []) {
+  const transport = fixtureTransport({ scenario: 'wiki-tree' });
+  const request = transport.request;
+  transport.request = async url => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname.endsWith('/get_info/')) {
+      return JSON.stringify({ code: 0, data: { tree: { child_map: { WikiRoot: cached } } } });
+    }
+    if (pathname.endsWith('/get_node_child/')) {
+      return JSON.stringify({ code: 0, data: childPage(searchParams.get('wiki_token'), searchParams.get('page_token')) });
+    }
+    return request(url);
+  };
+  return scanCatalog({ url: 'https://fixture.feishu.cn/wiki/WikiRoot', transport });
+}
+
+const leaf = { wiki_token: 'A', actions: reader, obj_type: 22, has_child: false };
+test('Wiki verifies an unmarked cached list and follows child cursors to the end', async () => {
+  const result = await scanWikiPages((_, cursor) => cursor === 'next+page'
+    ? { items: [{ ...leaf, wiki_token: 'B' }], has_more: false }
+    : { items: [leaf], has_more: true, next_page_token: 'next+page' }, [leaf]);
+  assert.deepEqual(result.rows.map(row => row.id), ['WikiRoot', 'A', 'B']);
+  assert.deepEqual(result.gaps, []);
+});
+
+test('Wiki cannot prove coverage from an unmarked or looping child response', async () => {
+  for (const page of [{ items: [leaf] }, { items: [leaf], has_more: true, next_page_token: 'stuck' }]) {
+    const result = await scanWikiPages(() => page, [leaf]);
+    assert.ok(result.gaps.some(g => g.reason === 'pagination'));
+  }
+});
+
+test('an explicitly exhausted empty child list verifies a leaf with no child flag', async () => {
+  const result = await scanWikiPages(id => ({
+    items: id === 'WikiRoot' ? [{ ...leaf, has_child: undefined }] : [], has_more: false,
+  }));
+  assert.deepEqual(result.gaps, []);
+  assert.equal(result.rows.length, 2);
+});
+
+test('a skipped whiteboard stays incomplete without permanently filling the retry queue', async () => {
+  const batch = createBatch(await scan('complete'), new Set(['One']), () => {});
+  await batch.run({ source, signal: new AbortController().signal, progress: () => {}, transport: fixtureTransport({ scenario: 'whiteboard' }) });
+  const result = batch.results.get('One');
+  assert.equal(result.status, 'incomplete');
+  assert.deepEqual(batch.pending(), []);
+  assert.match(result.issues.join(' '), /single.page/i);
+});
+
+test('a missing document can reappear without being mistaken for a permission denial', async () => {
+  const batch = createBatch(await scan('complete'), new Set(['Two']), () => {});
+  const options = { source, signal: new AbortController().signal, progress: () => {} };
+  const transport = fixtureTransport();
+  const request = transport.request;
+  transport.request = async url => {
+    assert.match(url, /children\/list/);
+    const result = JSON.parse(await request(url));
+    result.data.node_list = result.data.node_list.filter(id => id !== 'Two');
+    return JSON.stringify(result);
+  };
+  await batch.run({ ...options, transport });
+  assert.equal(batch.results.get('Two').status, 'failed');
+  assert.match(batch.results.get('Two').issues[0], /missing/i);
+  assert.equal(batch.pending().length, 1);
+  await batch.run({ ...options, transport: fixtureTransport() });
+  assert.equal(batch.results.get('Two').status, 'complete');
+});
+
+test('transient comment errors can be repaired, denied comments stay degraded without retries', async () => {
+  for (const denied of [false, true]) {
+    const batch = createBatch(await scan('complete'), new Set(['One']), () => {});
+    const transport = fixtureTransport();
+    const request = transport.request;
+    transport.request = url => {
+      if (url.includes('/comment/')) throw new DOMException('Unavailable', denied ? 'NotAllowedError' : 'TimeoutError');
+      return request(url);
+    };
+    const args = { source, signal: new AbortController().signal, progress: () => {} };
+    await batch.run({ ...args, transport });
+    assert.equal(batch.results.get('One').status, 'degraded');
+    assert.equal(batch.pending().length, denied ? 0 : 1);
+    if (!denied) {
+      await batch.run({ ...args, transport: fixtureTransport() });
+      assert.equal(batch.results.get('One').status, 'complete');
+    }
+  }
 });

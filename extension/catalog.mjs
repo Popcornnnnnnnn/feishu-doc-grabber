@@ -40,12 +40,13 @@ export async function scanCatalog({ url, title, transport, signal = new AbortCon
   const first = drive ? { token: root, type: 0, name: title || 'Drive' } : rootResponse.data;
   if (first.wiki_token && first.wiki_token !== root) throw new Error('Wiki root changed.');
   const wikiParams = { space_id: first.space_id, wiki_token: root, expand_shortcut: true };
-  let tree = {};
+  let tree = {}, treeComplete = false;
   if (!drive && first.space_id && first.has_child !== false && !detectExportRestriction(rootResponse)) {
     try {
       const info = await request('wiki/v2/tree/get_info', wikiParams);
       tree = info.data.tree || info.data;
-      if (more(info) || more(info.data) || more(tree)) gaps.push({ reason: 'pagination', title: first.title, url: source.href });
+      const levels = [info, info.data, tree];
+      treeComplete = levels.some(level => level.has_more === false) && !levels.some(more);
     } catch {
       signal.throwIfAborted();
       gaps.push({ reason: 'tree', title: first.title, url: source.href });
@@ -71,32 +72,57 @@ export async function scanCatalog({ url, title, transport, signal = new AbortCon
     }
   }
 
-  async function* wikiChildren(parent) {
+  const wikiId = entry => typeof entry === 'string' ? entry : entry?.wiki_token || entry?.node_token;
+  async function* wikiChildren(parent, hasChildren) {
     const id = parent.id;
-    let list = tree.child_map?.[id], pool = tree.nodes;
-    if (!list?.length && first.space_id) {
-      const response = await request('wiki/v2/tree/get_node_child', { ...wikiParams, wiki_token: id });
-      const { data } = response;
-      if (more(response) || more(data)) gap('pagination', parent);
-      list = data[id] ?? data.items ?? data.children ?? data.nodes;
-      pool = data.node_map || pool;
-    }
-    if (!Array.isArray(list) || !list.length) return gap('children', parent);
-    for (const entry of list) {
-      const child = typeof entry === 'string' ? entry : entry?.wiki_token || entry?.node_token;
-      if (!tokenOK(child)) { gap('metadata', parent); continue; }
-      const item = typeof entry === 'string' ? pool?.[child] : entry;
-      if (!item && !seen.has(child)) { gap('metadata', parent); continue; }
-      yield { id: child, item: item || {}, prior: pool?.[child] };
+    const cached = tree.child_map?.[id];
+    const hints = new Map((Array.isArray(cached) ? cached : []).map(entry => [wikiId(entry), entry]));
+    const cursors = new Set();
+    let cursor, count = 0;
+    while (true) {
+      let list, pool, next, complete;
+      if (treeComplete && Array.isArray(cached) && (cached.length || !hasChildren)) {
+        list = cached;
+        complete = true;
+      } else {
+        if (!first.space_id) return gap('children', parent);
+        const params = { ...wikiParams, wiki_token: id };
+        if (cursor) params.page_token = cursor;
+        const response = await request('wiki/v2/tree/get_node_child', params);
+        const { data } = response;
+        list = data[id] ?? data.items ?? data.children ?? data.nodes;
+        pool = data.node_map;
+        next = data.next_page_token || response.next_page_token;
+        complete = (data.has_more === false || response.has_more === false) && !more(response) && !more(data);
+      }
+      if (!Array.isArray(list)) return gap('children', parent);
+      for (const entry of list) {
+        const child = wikiId(entry);
+        if (!tokenOK(child)) { gap('metadata', parent); continue; }
+        const hint = hints.get(child);
+        hints.delete(child);
+        const item = typeof entry === 'string' ? pool?.[child] || tree.nodes?.[child] || hint : entry;
+        if (typeof item !== 'object' && !seen.has(child)) { gap('metadata', parent); continue; }
+        count++;
+        yield { id: child, item, prior: pool?.[child], hint: typeof hint === 'object' ? hint : null };
+      }
+      if (complete) {
+        if (hints.size || (!count && hasChildren)) gap('children', parent);
+        return;
+      }
+      if (!count && !next) return gap('children', parent);
+      if (typeof next !== 'string' || !next || cursors.has(next) || cursors.size >= 999) return gap('pagination', parent);
+      cursors.add(next);
+      cursor = next;
     }
   }
 
-  async function visit({ id, item, prior }, parent, index) {
+  async function visit({ id, item, prior, hint }, parent, index) {
     signal.throwIfAborted();
     if (seen.has(id)) return gap('repeat', parent);
     seen.add(id);
-    const meta = drive ? item : { ...tree.nodes?.[id], ...prior, ...item };
-    const records = [item, prior, tree.nodes?.[id], id === root ? rootResponse : null].filter(Boolean);
+    const meta = drive ? item : { ...tree.nodes?.[id], ...hint, ...prior, ...item };
+    const records = [item, prior, hint, tree.nodes?.[id], id === root ? rootResponse : null].filter(Boolean);
     const objectTokens = new Set(records.map(r => r.obj_token).filter(Boolean));
     if (objectTokens.size > 1) return gap('metadata', parent || { title: 'Wiki', url: source.href });
     const kind = kindOf(drive ? meta.type : meta.obj_type);
@@ -130,7 +156,7 @@ export async function scanCatalog({ url, title, transport, signal = new AbortCon
     if (rows.length >= limit) return gap('limit', row);
     try {
       let i = 0;
-      for await (const child of drive ? driveChildren(row) : wikiChildren(row)) {
+      for await (const child of drive ? driveChildren(row) : wikiChildren(row, Boolean(meta.has_child))) {
         if (rows.length >= limit) {
           if (!gaps.some(g => g.reason === 'limit')) gap('limit', row);
           break;
