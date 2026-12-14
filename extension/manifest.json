@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Feishu Grabber",
-  "version": "0.3.0",
-  "description": "Export authorized Feishu/Lark documents or Wiki subtrees as Markdown with localized assets and integrity checks.",
+  "version": "0.4.0",
+  "description": "Select Feishu/Lark documents from folders and Wiki trees. Save Markdown, local assets and integrity reports.",
   "minimum_chrome_version": "120",
   "permissions": ["activeTab", "scripting", "downloads", "offscreen", "storage", "debugger"],
   "host_permissions": ["https://*.feishu.cn/*", "https://*.larkoffice.com/*", "https://*.larksuite.com/*"],

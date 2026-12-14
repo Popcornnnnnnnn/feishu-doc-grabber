@@ -1,0 +1,148 @@
+import { detectExportRestriction, safeName, validateDocumentURL } from './access.mjs';
+
+const tokenOK = value => typeof value === 'string' && /^[A-Za-z0-9]+$/.test(value);
+const kindOf = raw => ({ 0: 'folder', 4: 'folder', 2: 'docs', 22: 'docx', 8: 'bitable', 3: 'sheet' })[raw] || String(raw ?? 'unknown').toLowerCase();
+const more = data => [true, 'true', 1, '1'].includes(data?.has_more) || Boolean(data?.next_page_token);
+
+// A role (including viewer) is not evidence for a specific operation.
+function permissions(records) {
+  const flags = records.flatMap(r => [r, r?.actions, r?.permission, r?.permissions]).filter(Boolean);
+  function state(keys) {
+    const values = flags.flatMap(f => keys.filter(k => Object.hasOwn(f, k)).map(k => f[k]));
+    if (values.some(v => [false, 0, '0', 'false'].includes(v))) return 'denied';
+    return values.length && values.every(v => v === true) ? 'allowed' : 'unknown';
+  }
+  return {
+    read: state(['read', 'can_read', 'view', 'can_view']),
+    copy: state(['copy', 'copyable', 'copy_able', 'can_copy', 'allow_copy']),
+    download: state(['download', 'can_download', 'allow_download']),
+  };
+}
+
+export async function scanCatalog({ url, title, transport, signal = new AbortController().signal, limit = 5000, progress = () => {} }) {
+  const source = validateDocumentURL(url, { folder: true });
+  const drive = source.pathname.startsWith('/drive/folder/');
+  if (!drive && !source.pathname.startsWith('/wiki/')) throw new Error('Open a shared folder or a Wiki page.');
+  const root = source.pathname.split('/').at(-1);
+  const rows = [], gaps = [], seen = new Set();
+  const gap = (reason, row) => gaps.push({ reason, title: row.title, url: row.url });
+  const request = async (path, params) => {
+    signal.throwIfAborted();
+    const endpoint = new URL('/space/api/' + path + '/', source);
+    endpoint.search = new URLSearchParams(params);
+    const response = JSON.parse(await transport.request(endpoint.href));
+    signal.throwIfAborted();
+    if (response.code !== 0 || !response.data) throw new Error('Could not read the directory. Check access and rescan.');
+    return response;
+  };
+
+  const rootResponse = drive ? null : await request('wiki/v2/tree/get_node', { wiki_token: root });
+  const first = drive ? { token: root, type: 0, name: title || 'Drive' } : rootResponse.data;
+  if (first.wiki_token && first.wiki_token !== root) throw new Error('Wiki root changed.');
+  const wikiParams = { space_id: first.space_id, wiki_token: root, expand_shortcut: true };
+  let tree = {};
+  if (!drive && first.space_id && first.has_child !== false && !detectExportRestriction(rootResponse)) {
+    try {
+      const info = await request('wiki/v2/tree/get_info', wikiParams);
+      tree = info.data.tree || info.data;
+      if (more(info) || more(info.data) || more(tree)) gaps.push({ reason: 'pagination', title: first.title, url: source.href });
+    } catch {
+      signal.throwIfAborted();
+      gaps.push({ reason: 'tree', title: first.title, url: source.href });
+    }
+  }
+
+  async function* driveChildren(parent) {
+    const cursors = new Set();
+    const params = { length: 50, token: parent.id };
+    while (true) {
+      const { data } = await request('explorer/v3/children/list', params);
+      if (!Array.isArray(data.node_list)) return gap('children', parent);
+      for (const id of data.node_list) {
+        const item = data.entities?.nodes?.[id];
+        if (!tokenOK(id) || !item || (item.token && item.token !== id)) gap('metadata', parent);
+        else yield { id, item };
+      }
+      if (data.has_more === false) return;
+      const label = data.last_label;
+      if (data.has_more !== true || !label || cursors.has(label) || cursors.size >= 999) return gap('pagination', parent);
+      cursors.add(label);
+      params.last_label = label;
+    }
+  }
+
+  async function* wikiChildren(parent) {
+    const id = parent.id;
+    let list = tree.child_map?.[id], pool = tree.nodes;
+    if (!list?.length && first.space_id) {
+      const response = await request('wiki/v2/tree/get_node_child', { ...wikiParams, wiki_token: id });
+      const { data } = response;
+      if (more(response) || more(data)) gap('pagination', parent);
+      list = data[id] ?? data.items ?? data.children ?? data.nodes;
+      pool = data.node_map || pool;
+    }
+    if (!Array.isArray(list) || !list.length) return gap('children', parent);
+    for (const entry of list) {
+      const child = typeof entry === 'string' ? entry : entry?.wiki_token || entry?.node_token;
+      if (!tokenOK(child)) { gap('metadata', parent); continue; }
+      const item = typeof entry === 'string' ? pool?.[child] : entry;
+      if (!item && !seen.has(child)) { gap('metadata', parent); continue; }
+      yield { id: child, item: item || {}, prior: pool?.[child] };
+    }
+  }
+
+  async function visit({ id, item, prior }, parent, index) {
+    signal.throwIfAborted();
+    if (seen.has(id)) return gap('repeat', parent);
+    seen.add(id);
+    const meta = drive ? item : { ...tree.nodes?.[id], ...prior, ...item };
+    const records = [item, prior, tree.nodes?.[id], id === root ? rootResponse : null].filter(Boolean);
+    const objectTokens = new Set(records.map(r => r.obj_token).filter(Boolean));
+    if (objectTokens.size > 1) return gap('metadata', parent || { title: 'Wiki', url: source.href });
+    const kind = kindOf(drive ? meta.type : meta.obj_type);
+    const folder = kind === 'folder';
+    const object = drive ? meta.obj_token || id : id;
+    if (!tokenOK(object) || (!drive && records.some(r => r.wiki_token && r.wiki_token !== id))) return gap('metadata', parent || { title: 'Wiki', url: source.href });
+    const pathType = !drive ? 'wiki' : folder ? 'drive/folder' : kind === 'bitable' ? 'base' : kind;
+    const format = ['docx', 'docs'].includes(kind) ? 'MD' : kind === 'bitable' ? 'CSV' : '';
+    const access = permissions(records);
+    const tables = meta.tables || meta.detail_info?.tables;
+    const knownTables = Array.isArray(tables) && tables.length && tables.every(t => tokenOK(t?.table_id) && !detectExportRestriction(t));
+    let blocked = '';
+    if (records.some(r => detectExportRestriction(r))) blocked = 'restricted';
+    else if (!folder && (!format || (format === 'CSV' && !knownTables))) blocked = 'unsupported';
+    else if (!folder && !Object.values(access).every(a => a === 'allowed')) blocked = 'unknown';
+    const name = safeName(meta.title || meta.name || id).toWellFormed();
+    const segment = String(index).padStart(2, '0') + '-' + [...name].slice(0, 48).join('').replace(/[. ]+$/, '');
+    const row = {
+      tableList: format === 'CSV' && knownTables ? tables.map(t => ({ id: t.table_id, name: t.name || t.table_id })) : null,
+      id, kind, objectToken: meta.obj_token || null, folder, format, access, blocked, title: name, depth: parent ? parent.depth + 1 : 0,
+      path: parent ? parent.path + '/' + segment : segment,
+      url: drive && !folder && !format ? null : `${source.origin}/${pathType}/${folder ? id : object}`,
+      modified: Number(meta.edit_time || meta.detail_info?.edit_time) || null,
+    };
+    rows.push(row);
+    progress(rows.length);
+    if (records.some(more)) gap('pagination', row);
+    const expand = drive ? folder : Boolean(tree.child_map?.[id]?.length) || ![false, 0].includes(meta.has_child);
+    if (!expand) return;
+    if (row.depth >= 50 || blocked === 'restricted' || access.read === 'denied') return gap('children', row);
+    if (rows.length >= limit) return gap('limit', row);
+    try {
+      let i = 0;
+      for await (const child of drive ? driveChildren(row) : wikiChildren(row)) {
+        if (rows.length >= limit) {
+          if (!gaps.some(g => g.reason === 'limit')) gap('limit', row);
+          break;
+        }
+        await visit(child, row, ++i);
+      }
+    } catch {
+      signal.throwIfAborted();
+      gap('children', row);
+    }
+  }
+  await visit({ id: root, item: first }, null, 1);
+  if (!rows.length) throw new Error('Cannot verify the root node.');
+  return { rows, gaps };
+}

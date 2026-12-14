@@ -4,11 +4,8 @@ import { captureBoard } from './board-capture.mjs';
 import { normalizeSettings } from './settings.mjs';
 
 function isDocument(url) {
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === 'https:' && /\.(feishu\.cn|larkoffice\.com|larksuite\.com)$/.test(parsed.hostname)
-      && /^\/(docx|wiki|base)\/[A-Za-z0-9]+/.test(parsed.pathname);
-  } catch { return false; }
+  try { validateDocumentURL(url, { folder: true }); return true; }
+  catch { return false; }
 }
 let exportState = null;
 async function updateAction(tab) {
@@ -20,7 +17,7 @@ async function updateAction(tab) {
   const state = matches ? exportState : null;
   const running = ['running', 'saving'].includes(state?.status);
   const docs = state?.result?.report?.documents || [];
-  const ok = state?.status === 'complete' && docs.length > 0 && docs.every((doc) => doc.integrity?.verdict === 'complete' && doc.operationalStatus !== 'restricted');
+  const ok = state?.status === 'complete' && state.result?.report?.scope?.verdict !== 'incomplete' && docs.length > 0 && docs.every((doc) => doc.integrity?.verdict === 'complete' && doc.operationalStatus !== 'restricted');
   const text = !state || state.status === 'cancelled' ? '' : running ? '…' : ok ? '✓' : '!';
   await Promise.all([
     isDocument(url) ? chrome.action.enable(tab.id) : chrome.action.disable(tab.id),

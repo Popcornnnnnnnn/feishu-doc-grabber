@@ -15,8 +15,33 @@ export function fixtureData() {
     },
   };
 }
+export const reader = { read: true, copy: true, download: true, edit: false };
+
 export function responseFor(url, { scenario = 'complete' } = {}) {
   const target = new URL(url);
+  if (target.pathname === '/drive/folder/Shared') return { type: 'text/html; charset=utf-8', body: '<title>春季发布会</title>' };
+  if (target.pathname === '/space/api/explorer/v3/children/list/') {
+    const folder = target.searchParams.get('token');
+    const cursor = target.searchParams.get('last_label');
+    const nodes = {
+      Team: { type: 0, name: '内容策划' },
+      Intro: { type: 22, name: '发布总览', edit_time: 1786104000, actions: reader },
+      One: { type: 22, name: '活动方案', edit_time: 1778068800, actions: reader },
+      Two: { type: 22, name: '活动方案', edit_time: 1786104000, actions: reader },
+      Price: { type: 8, name: '产品定价', tables: [{ table_id: 'tblA', name: '任务' }], actions: reader },
+      Slides: { type: 12, name: '现场演示' },
+      Locked: { type: 22, name: '内部预算', actions: { ...reader, copy: false } },
+      Unknown: { type: 22, name: '合作方资料', actions: { read: true, copy: true } },
+    };
+    if (folder === 'Team' && scenario === 'drive-failure') return { status: 503, body: '{}' };
+    const list = folder === 'Team' ? ['One', 'Two', 'Price'] : cursor ? ['Slides', 'Locked', 'Unknown'] : ['Intro', 'Team'];
+    const more = folder === 'Shared' && (!cursor || scenario === 'drive-stuck');
+    return { body: JSON.stringify({ code: 0, data: {
+      node_list: list, entities: { nodes }, has_more: more, last_label: more ? 'more+1' : null,
+    } }) };
+  }
+  if (target.pathname === '/docx/Two' && scenario === 'drive-retry') return { status: 503, body: '{}' };
+
   if (target.pathname.startsWith('/space/api/wiki/v2/tree/get_node_child')) {
     return { type: 'application/json', body: JSON.stringify({ code: 0, data: { items: [] } }) };
   }
@@ -28,9 +53,9 @@ export function responseFor(url, { scenario = 'complete' } = {}) {
         data: {
           tree: {
             nodes: {
-              WikiRoot: { wiki_token: 'WikiRoot', title: '产品团队知识库', obj_type: 22, obj_token: 'DocRoot', has_child: true },
-              WikiChild1: { wiki_token: 'WikiChild1', title: '入职指南（测试样本）', obj_type: 22, obj_token: 'DocChild1', has_child: false },
-              WikiLockedChild: { wiki_token: 'WikiLockedChild', title: '保密制度（禁止复制）', obj_type: 22, obj_token: 'DocLocked', has_child: false },
+              WikiRoot: { wiki_token: 'WikiRoot', title: '产品团队知识库', actions: reader, obj_type: 22, obj_token: 'DocRoot', has_child: true },
+              WikiChild1: { wiki_token: 'WikiChild1', title: '入职指南（测试样本）', actions: reader, obj_type: 22, obj_token: 'DocChild1', has_child: false },
+              WikiLockedChild: { wiki_token: 'WikiLockedChild', title: '保密制度（禁止复制）', actions: reader, obj_type: 22, obj_token: 'DocLocked', has_child: false },
             },
             child_map: { WikiRoot: ['WikiChild1', 'WikiLockedChild'] },
           },
@@ -42,9 +67,9 @@ export function responseFor(url, { scenario = 'complete' } = {}) {
     const token = target.searchParams.get('wiki_token');
     if (scenario === 'wiki-tree' || ['WikiRoot', 'WikiChild1', 'WikiLockedChild'].includes(token)) {
       const map = {
-        WikiRoot: { space_id: 'spcDemo', wiki_token: 'WikiRoot', obj_type: 22, obj_token: 'DocRoot', title: '产品团队知识库', has_child: true },
-        WikiChild1: { space_id: 'spcDemo', wiki_token: 'WikiChild1', obj_type: 22, obj_token: 'DocChild1', title: '入职指南（测试样本）', has_child: false },
-        WikiLockedChild: { space_id: 'spcDemo', wiki_token: 'WikiLockedChild', obj_type: 22, obj_token: 'DocLocked', title: '保密制度（禁止复制）', has_child: false },
+        WikiRoot: { space_id: 'spcDemo', wiki_token: 'WikiRoot', actions: reader, obj_type: 22, obj_token: 'DocRoot', title: '产品团队知识库', has_child: true },
+        WikiChild1: { space_id: 'spcDemo', wiki_token: 'WikiChild1', actions: reader, obj_type: 22, obj_token: 'DocChild1', title: '入职指南（测试样本）', has_child: false },
+        WikiLockedChild: { space_id: 'spcDemo', wiki_token: 'WikiLockedChild', actions: reader, obj_type: 22, obj_token: 'DocLocked', title: '保密制度（禁止复制）', has_child: false },
       };
       const hit = map[token] || map.WikiRoot;
       return { type: 'application/json', body: JSON.stringify({ code: 0, data: hit }) };

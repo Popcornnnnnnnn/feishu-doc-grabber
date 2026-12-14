@@ -58,6 +58,10 @@ export const MESSAGES = {
     checkingStatus: 'Checking document…',
     exportingPrefix: 'Exporting',
     previousExport: 'Previous export',
+    scopeGaps: {
+      limit: 'Batch limit reached. Export the remaining subtree separately', children: 'Child list unverified',
+      pagination: 'More pages remain', metadata: 'Missing node details', tree: 'Tree scan failed', repeat: 'Duplicate or circular reference',
+    },
     resultComplete: 'All checks passed',
     resultDegraded: 'Some content needs review',
     resultIncomplete: 'Some content is missing',
@@ -137,6 +141,10 @@ export const MESSAGES = {
     checkingStatus: '正在检测文档…',
     exportingPrefix: '正在导出',
     previousExport: '上次导出记录',
+    scopeGaps: {
+      limit: '达到单批上限，请另行导出剩余目录', children: '子目录未核实',
+      pagination: '还有分页未读取', metadata: '节点信息不全', tree: '目录扫描失败', repeat: '存在重复或循环引用',
+    },
     resultComplete: '全部校验通过',
     resultDegraded: '部分内容需核对',
     resultIncomplete: '部分内容缺失或受限',

@@ -169,6 +169,12 @@ feishu-grab <url> --browser isolated --format pdf --out ./exports
 
 ## Chrome extension preview
 
+From a shared `/drive/folder/` page or a Wiki page, use **Choose files…** to
+select nested folders, filter by title and modification date, and preview formats
+and paths. Choose a local directory and keep both tabs open. Retry unfinished
+items there without re-exporting verified files. Unknown grants are excluded.
+The CLI's `--folder` still specifies the local destination.
+
 Build the extension with `npm run build:extension`. Load the generated
 `dist/Feishu Grabber Extension/` folder through Chrome's **Load unpacked** command,
 then click the extension icon while viewing a Feishu/Lark document. A small toolbar

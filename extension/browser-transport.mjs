@@ -1,9 +1,9 @@
-import { validateDocumentURL } from './exporter.mjs';
+import { validateDocumentURL } from './access.mjs';
 
 // Runs in the source tab's isolated world. Session cookies stay in Chrome.
 // Only these read endpoints are exposed; this is not an arbitrary request bridge.
 async function readFromPage(expectedOrigin, url, options, requestId) {
-  const allowed = /^\/space\/api\/(?:wiki\/v2\/tree\/(?:get_node|get_info|get_node_child)\/?|docx\/pages\/client_vars|comment\/(?:commentid\/all|batch)|v3\/sheet\/(?:resource\/?|client_vars|formula\/data_block)|bitable\/[^/]+\/tablesv3\/?|v1\/bitable\/[^/]+\/records)$/;
+  const allowed = /^\/space\/api\/(?:explorer\/v3\/children\/list\/|wiki\/v2\/tree\/(?:get_node|get_info|get_node_child)\/?|docx\/pages\/client_vars|comment\/(?:commentid\/all|batch)|v3\/sheet\/(?:resource\/?|client_vars|formula\/data_block)|bitable\/[^/]+\/tablesv3\/?|v1\/bitable\/[^/]+\/records)$/;
   const target = new URL(url);
   if (location.origin !== expectedOrigin || target.origin !== expectedOrigin
       || (!/^\/(docx|wiki|docs|base)\/[A-Za-z0-9]+\/?$/.test(target.pathname) && !allowed.test(target.pathname))) {
@@ -70,7 +70,7 @@ export async function readBitableTables(tabId) {
 }
 
 export function createBrowserTransport(tabId, source, signal, bridge = { read: readSourceTab, abort: abortSourceRequests, capture: null, bitableTables: null }) {
-  const sourceURL = validateDocumentURL(source);
+  const sourceURL = validateDocumentURL(source, { folder: true });
   const requests = new Set();
   signal.addEventListener('abort', () => {
     const ids = [...requests];

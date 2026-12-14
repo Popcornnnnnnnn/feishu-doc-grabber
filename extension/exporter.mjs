@@ -4,75 +4,9 @@ import { evaluateIntegrity } from '../lib/integrity.mjs';
 import { validateDownloadedPayload } from '../lib/media.mjs';
 import { parseEmbeddedSheetRef, sheetBlockRequirements, decodeSheetClientVars } from '../lib/sheet.mjs';
 
-export class ExportRestrictedError extends Error {
-  constructor(message = 'Export stopped: this document restricts copying or downloading. Feishu Grabber only exports documents you have permission to copy or export.') {
-    super(message);
-    this.name = 'ExportRestrictedError';
-    this.code = 'EXPORT_RESTRICTED';
-  }
-}
-
-const RESTRICTED_CONTROL_VALUES = new Set([1, 2, '1', '2', 'forbid', 'forbidden', 'denied', 'disable', 'disabled']);
-const RESTRICTION_FALSE_KEYS = ['copy', 'copyable', 'copy_able', 'can_copy', 'allow_copy', 'export', 'can_export', 'allow_export', 'download', 'can_download', 'allow_download'];
-const RESTRICTION_TRUE_KEYS = ['forbid_copy', 'forbid_export', 'forbid_download', 'disable_copy', 'disable_export', 'disable_download', 'copy_forbid', 'export_forbid'];
-
-function inspectPermissionRecord(record) {
-  if (!record || typeof record !== 'object') return null;
-  for (const key of RESTRICTION_FALSE_KEYS) {
-    if (record[key] === false) return `Permission flag "${key}" is false.`;
-  }
-  for (const key of RESTRICTION_TRUE_KEYS) {
-    if (record[key] === true) return `Permission flag "${key}" is true.`;
-  }
-  for (const key of ['copy_control', 'export_control', 'download_control']) {
-    if (RESTRICTED_CONTROL_VALUES.has(record[key])) return `Permission control "${key}" is restricted (${record[key]}).`;
-  }
-  return null;
-}
-
-export function detectExportRestriction(parsedClientVars, canonicalNode = null, html = '') {
-  const candidates = [];
-  for (const container of [parsedClientVars?.data, parsedClientVars, canonicalNode?.data, canonicalNode]) {
-    if (!container || typeof container !== 'object') continue;
-    candidates.push(container);
-    for (const nestedKey of ['actions', 'permission', 'permissions', 'security_setting', 'securitySetting', 'security', 'authority', 'perm', 'extra']) {
-      if (container[nestedKey] && typeof container[nestedKey] === 'object') candidates.push(container[nestedKey]);
-    }
-  }
-  for (const candidate of candidates) {
-    const reason = inspectPermissionRecord(candidate);
-    if (reason) return reason;
-  }
-  if (typeof html === 'string' && html) {
-    if (/"(?:copyable|copy_able|can_copy|allow_copy|allow_export|can_export|allow_download|can_download)"\s*:\s*false/i.test(html)) {
-      return 'Document metadata disables copying, exporting, or downloading.';
-    }
-    if (/"(?:forbid_copy|forbid_export|forbid_download|disable_copy|disable_export|disable_download|copy_forbid)"\s*:\s*true/i.test(html)) {
-      return 'Document metadata marks copying, exporting, or downloading as forbidden.';
-    }
-  }
-  return null;
-}
-
-export function validateDocumentURL(value) {
-  let url;
-  try { url = new URL(value); } catch { throw new Error('Open a Feishu or Lark document, then click the extension icon.'); }
-  if (url.protocol !== 'https:' || url.username || url.password || url.port
-      || !/(^|\.)(feishu\.cn|larkoffice\.com|larksuite\.com)$/.test(url.hostname)
-      || !/^\/(docx|wiki|docs|base)\/[A-Za-z0-9]+\/?$/.test(url.pathname)) {
-    throw new Error('Open a Feishu or Lark document, then click the extension icon.');
-  }
-  url.hash = '';
-  url.search = '';
-  return url;
-}
-
-export function safeName(value) {
-  const name = String(value || 'Untitled').normalize('NFC')
-    .replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, '')
-    .replace(/[<>:"/\\|?*]/g, '_').replace(/^[. ]+|[. ]+$/g, '').slice(0, 120).replace(/[. ]+$/g, '');
-  return /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(name) ? `_${name}` : name || 'Untitled';
-}
+import { detectExportRestriction, ExportRestrictedError, safeName, validateDocumentURL } from './access.mjs';
+import { scanCatalog } from './catalog.mjs';
+export { detectExportRestriction, ExportRestrictedError, safeName, validateDocumentURL };
 
 // Bitable payloads declare encodingProtocol compression 1, so both tablesv3
 // metadata and records arrive as base64-wrapped gzip JSON. fflate ships in the
@@ -158,6 +92,7 @@ export async function exportBitableCSV({ url, sourceQuery = null, appToken, hint
         encodingProtocol: { compression: 1, serialization: 0 },
       });
       const tableData = await decodeBitablePayload(metaPayload.data?.[tableId]);
+      if (detectExportRestriction(metaPayload, tableData)) throw new ExportRestrictedError();
       const fieldMap = tableData.fieldMap || {};
       const viewEntries = Object.entries(tableData.viewMap || {});
       const urlView = sourceQuery?.get('view');
@@ -172,19 +107,23 @@ export async function exportBitableCSV({ url, sourceQuery = null, appToken, hint
       const rows = [];
       let offset = 0;
       let total = null;
-      let complete = true;
+      let complete = false;
+      const seenRecords = new Set();
       for (let page = 0; page < 40; page++) {
         const query = new URLSearchParams({ tableId, viewId, tableRev: revision, depRev: '{}', viewLazyLoad: 'true', offset: String(offset), limit: '3000', tableID: tableId, viewID: viewId, removeFmlExtra: 'true' });
         const recordsPayload = await json(`/space/api/v1/bitable/${appToken}/records?${query}`);
         const data = await decodeBitablePayload(recordsPayload.data?.records ?? recordsPayload.data);
-        total = Number(data.tableRecordNum ?? total);
+        if (detectExportRestriction(recordsPayload, data)) throw new ExportRestrictedError();
+        if (data.tableRecordNum != null) total = Number(data.tableRecordNum);
         const recordIds = (data.groupList || []).flatMap((group) => group.recordIDList || []);
         for (const recordId of recordIds) {
-          const cells = data.recordMap?.[recordId] || {};
+          if (seenRecords.has(recordId) || !data.recordMap?.[recordId]) throw new Error('Missing or repeated table record.');
+          seenRecords.add(recordId);
+          const cells = data.recordMap[recordId];
           rows.push(columns.map((column) => csvCell(bitableValueToText(cells[column.id]?.value, column))));
         }
         offset += recordIds.length;
-        if (!recordIds.length || (total !== null && offset >= total)) { complete = total === null || offset >= total; break; }
+        if (!recordIds.length || (total !== null && offset >= total)) { complete = offset === total; break; }
       }
       if (!complete || (total !== null && offset < total)) {
         truncated = true;
@@ -196,6 +135,7 @@ export async function exportBitableCSV({ url, sourceQuery = null, appToken, hint
       tablesEvidence.push({ table: tableName, tableId, records: rows.length, total: total ?? rows.length, columns: columns.length });
     } catch (error) {
       signal.throwIfAborted();
+      if (error instanceof ExportRestrictedError) throw error;
       issues.push(`Table ${safeName(tableName)}: ${error.message}`);
       tablesEvidence.push({ table: tableName, tableId, failed: true });
     }
@@ -214,7 +154,7 @@ export async function exportBitableCSV({ url, sourceQuery = null, appToken, hint
   const integrity = { schemaVersion: 1, verdict, route: 'bitable-csv', checks, evidence: { media: {}, tables: tablesEvidence } };
   const report = {
     schemaVersion: 1, generatedAt: new Date().toISOString(),
-    run: { format: 'csv', client: 'chrome-extension', version: '0.3.0' },
+    run: { format: 'csv', client: 'chrome-extension', version: '0.4.0' },
     documents: [{ url: url.href, title, output: 'tables/', operationalStatus: failed ? 'partial' : 'success', integrity, issues }],
   };
   addFile('export-report.json', JSON.stringify(report, null, 2));
@@ -222,8 +162,13 @@ export async function exportBitableCSV({ url, sourceQuery = null, appToken, hint
   return { title, report };
 }
 
-export async function exportDocument({ url: value, transport, captureBoards = true, signal = new AbortController().signal, progress = () => {} }) {
+export async function exportDocument({ url: value, transport, batchNode, captureBoards = true, signal = new AbortController().signal, progress = () => {} }) {
   const url = validateDocumentURL(value);
+  if (batchNode) {
+    if (batchNode.blocked || batchNode.folder || batchNode.url !== url.href) throw new ExportRestrictedError();
+    // The source tab shows the folder, not the individual Bitable.
+    transport = { ...transport, bitableTables: async () => batchNode.tableList };
+  }
   const issues = [];
   const files = Object.create(null);
   const encoder = new TextEncoder();
@@ -253,6 +198,12 @@ export async function exportDocument({ url: value, transport, captureBoards = tr
   stage(0.06, 'Reading document');
   let objToken = url.pathname.startsWith('/docx/') ? url.pathname.split('/')[2] : null;
   let canonical;
+  if (url.pathname.startsWith('/base/') && batchNode?.format === 'CSV') {
+    const { title, report } = await exportBitableCSV({
+      url, appToken: url.pathname.split('/')[2], hintedTitle: batchNode.title, transport, signal, stage, json, postJSON, addFile, issues,
+    });
+    return { title, files, report, totalBytes };
+  }
   if (url.pathname.startsWith('/wiki/')) {
     try {
       canonical = await json(`/space/api/wiki/v2/tree/get_node/?wiki_token=${url.pathname.split('/')[2]}`);
@@ -261,14 +212,17 @@ export async function exportDocument({ url: value, transport, captureBoards = tr
       if (nodeRestriction) throw new ExportRestrictedError(`Export stopped: ${nodeRestriction} Feishu Grabber only exports documents you have permission to copy or export.`);
     } catch (error) {
       signal.throwIfAborted();
-      if (error instanceof ExportRestrictedError) throw error;
+      if (batchNode || error instanceof ExportRestrictedError) throw error;
       issues.push(`Wiki reference: ${error.message}`);
     }
     // The wiki node API reports obj_type as a name on some tenants and as a
     // numeric code on others (8 = Bitable, 22 = docx document).
+    if (canonical?.data?.wiki_token && canonical.data.wiki_token !== url.pathname.split('/')[2]) throw new Error('Wiki node changed.');
+    if (batchNode?.objectToken && batchNode.objectToken !== objToken) throw new Error('Wiki target changed. Rescan before exporting.');
     const rawType = String(canonical?.data?.obj_type ?? '').toLowerCase();
-    const objType = { 8: 'bitable', 22: 'docx' }[rawType] ?? (/^[a-z]/.test(rawType) ? rawType : `type ${rawType}`);
-    if (objType === 'bitable' || (!rawType && url.pathname.startsWith('/base/'))) {
+    const objType = { 2: 'docs', 8: 'bitable', 22: 'docx' }[rawType] ?? (/^[a-z]/.test(rawType) ? rawType : `type ${rawType}`);
+    if (batchNode && objType !== batchNode.kind) throw new Error('Wiki document type changed.');
+    if (objType === 'bitable') {
       const { title, report } = await exportBitableCSV({
         url, sourceQuery: new URL(value).searchParams, appToken: objToken || url.pathname.split('/')[2],
         hintedTitle: canonical?.data?.title || '',
@@ -311,12 +265,13 @@ export async function exportDocument({ url: value, transport, captureBoards = tr
         stage(0.12, `Reading document page ${pages.length + 2}`);
         const query = new URLSearchParams({ id: initial.id, mode: '7', limit: String(Math.max(1, Object.keys(initial.block_map).length)), cursor });
         const page = (await json(`/space/api/docx/pages/client_vars?${query}`)).data;
+        if (detectExportRestriction(page)) throw new ExportRestrictedError();
         if (!page?.block_map) throw new Error('A document page is missing its block tree.');
         pages.push(page);
         data = mergeClientVarsPages(initial, pages);
         if (Array.isArray(page.next_cursors)) for (const next of page.next_cursors) if (!queue.includes(next)) queue.push(next);
         pagination = page.has_more === false ? 'complete' : page.has_more === true ? 'truncated' : 'unknown';
-      } catch (error) { signal.throwIfAborted(); pagination = 'truncated'; issues.push(`Pagination: ${error.message}`); break; }
+      } catch (error) { signal.throwIfAborted(); if (error instanceof ExportRestrictedError) throw error; pagination = 'truncated'; issues.push(`Pagination: ${error.message}`); break; }
     }
     if (queue.some((cursor) => !seen.has(cursor))) pagination = 'truncated';
   }
@@ -407,6 +362,8 @@ export async function exportDocument({ url: value, transport, captureBoards = tr
     stage(0.5 + 0.35 * index / Math.max(1, resources.length), `Saving resource ${index + 1} of ${resources.length}`);
     const marker = `${item.kind === 'image' ? 'ssrimg' : 'ssrfile'}://${item.token}/${item.blockId}`;
     try {
+      const block = data.block_map[item.blockId]?.data;
+      if (detectExportRestriction(block, block?.[item.kind])) throw new ExportRestrictedError();
       const query = new URLSearchParams({ mount_node_token: item.blockId, mount_point: item.kind === 'image' ? 'docx_image' : 'docx_file', policy: 'equal', preview_type: '16' });
       const result = await transport.media(`https://${streamHost}/space/api/box/stream/download/preview/${encodeURIComponent(item.token)}/?${query}`);
       signal.throwIfAborted();
@@ -463,7 +420,7 @@ export async function exportDocument({ url: value, transport, captureBoards = tr
   integrity.evidence.missingBlocks = missingBlocks.length;
   integrity.evidence.boardCaptures = boardCaptures;
   if (missingBlocks.length) integrity.verdict = 'incomplete';
-  const report = { schemaVersion: 1, generatedAt: new Date().toISOString(), run: { format: 'md', client: 'chrome-extension', version: '0.3.0' }, documents: [{ url: url.href, title, output: `${title}.md`, operationalStatus: 'success', integrity, issues }] };
+  const report = { schemaVersion: 1, generatedAt: new Date().toISOString(), run: { format: 'md', client: 'chrome-extension', version: '0.4.0' }, documents: [{ url: url.href, title, output: `${title}.md`, operationalStatus: 'success', integrity, issues }] };
   addFile(`${title}.md`, `# ${title}\n\n${body}\n`);
   addFile('export-report.json', JSON.stringify(report, null, 2));
   addFile('README.txt', `Feishu Grabber\n\nSource: ${url.href}\nExported: ${report.generatedAt}\nIntegrity: ${integrity.verdict}\n\nKeep this folder together so images and attachments remain available.\nOpen export-report.json for all checks.\n${issues.length ? '\nIssues:\n' + issues.map((issue) => '- ' + issue).join('\n') : ''}\n`);
@@ -471,146 +428,16 @@ export async function exportDocument({ url: value, transport, captureBoards = tr
   return { title, files, report, totalBytes };
 }
 
-function normalizeWikiObjType(raw) {
-  const str = String(raw ?? '').toLowerCase();
-  return { 8: 'bitable', 22: 'docx', 2: 'docx', 3: 'sheet' }[str] ?? (/^[a-z]/.test(str) ? str : str ? `type ${str}` : 'docx');
-}
-
 export async function exportWikiTree({ url: value, transport, captureBoards = true, maxDocs = 30, signal = new AbortController().signal, progress = () => {} }) {
   const rootUrl = validateDocumentURL(value);
   if (!rootUrl.pathname.startsWith('/wiki/')) {
     return exportDocument({ url: value, transport, captureBoards, signal, progress });
   }
-  const cap = Math.max(1, Math.min(30, Number(maxDocs) || 30));
+  const cap = Math.max(1, Math.min(30, Math.floor(Number(maxDocs) || 30)));
   const stage = (fraction, message) => { signal.throwIfAborted(); progress({ fraction, message }); };
-  const requestJSON = async (path) => {
-    signal.throwIfAborted();
-    let payload;
-    try { payload = JSON.parse(await transport.request(new URL(path, rootUrl).href)); }
-    catch (error) { signal.throwIfAborted(); throw new Error(error instanceof SyntaxError ? 'Feishu returned an unreadable Wiki tree response.' : error.message); }
-    if (payload.code !== 0) throw new Error(`Wiki tree request failed (code ${payload.code ?? 'unknown'}).`);
-    return payload;
-  };
-
-  const rootToken = rootUrl.pathname.split('/')[2];
   stage(0.03, 'Reading Wiki structure');
-  let rootNode = null;
-  let treeWarning = null;
-  try {
-    const nodeRes = await requestJSON(`/space/api/wiki/v2/tree/get_node/?wiki_token=${encodeURIComponent(rootToken)}`);
-    rootNode = nodeRes.data || null;
-    const nodeRestriction = detectExportRestriction(null, nodeRes, '');
-    if (nodeRestriction) {
-      throw new ExportRestrictedError(`Export stopped: ${nodeRestriction} Feishu Grabber only exports documents you have permission to copy or export.`);
-    }
-  } catch (error) {
-    if (error instanceof ExportRestrictedError) throw error;
-    treeWarning = error.message;
-  }
-
-  const spaceId = rootNode?.space_id || '';
-  const nodesByToken = new Map();
-  const childrenByToken = new Map();
-  if (rootNode) {
-    nodesByToken.set(rootToken, {
-      wiki_token: rootNode.wiki_token || rootToken,
-      title: rootNode.title || 'Wiki Root',
-      obj_type: normalizeWikiObjType(rootNode.obj_type),
-      obj_token: rootNode.obj_token || '',
-      has_child: Boolean(rootNode.has_child),
-    });
-  } else {
-    nodesByToken.set(rootToken, { wiki_token: rootToken, title: 'Wiki Root', obj_type: 'docx', obj_token: '', has_child: false });
-  }
-
-  const mergeChildEntries = (parentToken, rawList, nodePool) => {
-    if (!Array.isArray(rawList)) return;
-    const list = [];
-    for (const entry of rawList) {
-      const token = typeof entry === 'string' ? entry : entry?.wiki_token || entry?.node_token;
-      if (!token) continue;
-      if (typeof entry === 'object' && entry) {
-        nodesByToken.set(token, {
-          wiki_token: token,
-          title: entry.title || nodesByToken.get(token)?.title || token,
-          obj_type: normalizeWikiObjType(entry.obj_type ?? nodesByToken.get(token)?.obj_type),
-          obj_token: entry.obj_token || nodesByToken.get(token)?.obj_token || '',
-          has_child: Boolean(entry.has_child ?? nodesByToken.get(token)?.has_child),
-        });
-      } else if (nodePool?.[token]) {
-        const info = nodePool[token];
-        nodesByToken.set(token, {
-          wiki_token: token,
-          title: info.title || token,
-          obj_type: normalizeWikiObjType(info.obj_type),
-          obj_token: info.obj_token || '',
-          has_child: Boolean(info.has_child),
-        });
-      }
-      list.push(token);
-    }
-    childrenByToken.set(parentToken, list);
-  };
-
-  if (spaceId) {
-    try {
-      const infoRes = await requestJSON(`/space/api/wiki/v2/tree/get_info/?space_id=${encodeURIComponent(spaceId)}&wiki_token=${encodeURIComponent(rootToken)}&expand_shortcut=true`);
-      const tree = infoRes.data?.tree || infoRes.data || {};
-      const nodePool = tree.nodes || {};
-      for (const [token, info] of Object.entries(nodePool)) {
-        if (!info || typeof info !== 'object') continue;
-        nodesByToken.set(token, {
-          wiki_token: info.wiki_token || token,
-          title: info.title || nodesByToken.get(token)?.title || token,
-          obj_type: normalizeWikiObjType(info.obj_type),
-          obj_token: info.obj_token || '',
-          has_child: Boolean(info.has_child),
-        });
-      }
-      const childMap = tree.child_map || {};
-      for (const [parentToken, rawChildren] of Object.entries(childMap)) {
-        mergeChildEntries(parentToken, rawChildren, nodePool);
-      }
-    } catch (error) {
-      signal.throwIfAborted();
-      treeWarning ||= `Wiki tree structure could not be expanded (${error.message}); exporting root node.`;
-    }
-  }
-
-  // Build deterministic DFS plan up to `cap` nodes, lazily fetching missing child lists when needed.
-  const plan = [];
-  const visited = new Set();
-  async function visit(token, prefixSegments, siblingIndex) {
-    if (visited.has(token) || plan.length >= cap) return;
-    visited.add(token);
-    const node = nodesByToken.get(token) || { wiki_token: token, title: token, obj_type: 'docx', has_child: false };
-    const seg = `${String(siblingIndex).padStart(2, '0')}-${safeName(node.title || token)}`;
-    const nextSegments = [...prefixSegments, seg];
-    plan.push({ ...node, folderPrefix: nextSegments.join('/'), depth: prefixSegments.length });
-
-    if (node.has_child && !childrenByToken.has(token) && spaceId && plan.length < cap) {
-      try {
-        const childRes = await requestJSON(`/space/api/wiki/v2/tree/get_node_child/?space_id=${encodeURIComponent(spaceId)}&wiki_token=${encodeURIComponent(token)}`);
-        const rawChildren = childRes.data?.items || childRes.data?.nodes || childRes.data?.children || [];
-        mergeChildEntries(token, rawChildren, childRes.data?.node_map || {});
-      } catch {
-        // Leave missing children gracefully without failing the whole batch.
-      }
-    }
-
-    const children = childrenByToken.get(token) || [];
-    let idx = 1;
-    for (const childToken of children) {
-      if (plan.length >= cap) break;
-      await visit(childToken, nextSegments, idx++);
-    }
-  }
-  await visit(rootToken, [], 1);
-
-  if (plan.length <= 1 && !treeWarning) {
-    return exportDocument({ url: value, transport, captureBoards, signal, progress });
-  }
-
+  const { rows: plan, gaps } = await scanCatalog({ url: value, transport, signal, limit: cap });
+  const rootTitle = safeName(plan[0].title);
   const files = Object.create(null);
   const encoder = new TextEncoder();
   let totalBytes = 0;
@@ -622,40 +449,44 @@ export async function exportWikiTree({ url: value, transport, captureBoards = tr
   };
 
   const documents = [];
-  const indexLines = [`# ${safeName(nodesByToken.get(rootToken)?.title || 'Feishu Wiki Export')}`, '', `Source: ${rootUrl.href}`, `Exported: ${new Date().toISOString()}`, ''];
-  if (treeWarning) indexLines.push(`> Note: ${treeWarning}`, '');
+  const indexLines = [`# ${rootTitle}`, '', `Source: ${rootUrl.href}`, `Exported: ${new Date().toISOString()}`, ''];
+  if (gaps.length) {
+    indexLines.push('> **INCOMPLETE** — Wiki scope could not be fully exported.', ...gaps.map(g => `> - ${g.title}: ${g.reason}`), '');
+  }
 
   for (const [idx, node] of plan.entries()) {
     signal.throwIfAborted();
-    const nodeUrl = `${rootUrl.origin}/wiki/${node.wiki_token}`;
-    const label = node.title || node.wiki_token;
+    const nodeUrl = node.url;
+    const label = node.title;
     const indent = '  '.repeat(node.depth);
     stage(0.08 + (0.85 * idx) / plan.length, `Exporting ${idx + 1}/${plan.length}: ${label}`);
 
-    if (!['docx', 'docs', 'bitable'].includes(node.obj_type)) {
-      const reason = `Skipped unsupported node type (${node.obj_type}).`;
+    if (node.blocked === 'unsupported') {
+      const reason = `Skipped unsupported node type (${node.kind}).`;
       documents.push({
         url: nodeUrl, title: safeName(label), output: null, operationalStatus: 'skipped',
         integrity: { schemaVersion: 1, verdict: 'degraded', route: 'skipped', checks: [{ name: 'node_type', status: 'warn', detail: reason }], evidence: {} },
         issues: [reason],
       });
-      indexLines.push(`${indent}- ${label} *(skipped: ${node.obj_type})*`);
+      indexLines.push(`${indent}- ${label} *(skipped: ${node.kind})*`);
       continue;
     }
 
     try {
+      if (node.blocked) throw new ExportRestrictedError(`Export stopped: ${node.blocked}.`);
       const result = await exportDocument({
-        url: nodeUrl, transport, captureBoards: captureBoards && node.wiki_token === rootToken,
+        url: nodeUrl, transport, batchNode: node, captureBoards: captureBoards && idx === 0,
         signal, progress: ({ fraction, message }) => stage(0.08 + (0.85 * (idx + fraction * 0.9)) / plan.length, `[${idx + 1}/${plan.length}] ${label}: ${message}`),
       });
+      if (totalBytes + result.totalBytes > 100 * 1024 * 1024) throw new Error('The batch export exceeds the 100 MB limit.');
       for (const [relPath, bytes] of Object.entries(result.files)) {
-        addRootFile(`${node.folderPrefix}/${relPath}`, bytes);
+        addRootFile(`${node.path}/${relPath}`, bytes);
       }
       const docEntry = result.report.documents[0];
-      const prefixedOutput = docEntry.output ? `${node.folderPrefix}/${docEntry.output}` : null;
+      const prefixedOutput = docEntry.output ? `${node.path}/${docEntry.output}` : null;
       documents.push({ ...docEntry, output: prefixedOutput });
       const verdictTag = docEntry.integrity.verdict.toUpperCase();
-      const targetLink = prefixedOutput ? prefixedOutput.split('/').map(encodeURIComponent).join('/') : node.folderPrefix;
+      const targetLink = prefixedOutput ? prefixedOutput.split('/').map(encodeURIComponent).join('/') : node.path;
       indexLines.push(`${indent}- [${label}](${targetLink}) — \`${verdictTag}\``);
     } catch (error) {
       signal.throwIfAborted();
@@ -678,15 +509,15 @@ export async function exportWikiTree({ url: value, transport, captureBoards = tr
     }
   }
 
-  const rootTitle = safeName(nodesByToken.get(rootToken)?.title || 'Feishu Wiki');
   const report = {
     schemaVersion: 1, generatedAt: new Date().toISOString(),
-    run: { format: 'md', mode: 'wiki-tree', client: 'chrome-extension', version: '0.3.0', maxDocs: cap },
+    run: { format: 'md', mode: 'wiki-tree', client: 'chrome-extension', version: '0.4.0', maxDocs: cap },
+    scope: { verdict: gaps.length ? 'incomplete' : 'complete', processed: plan.length, gaps },
     documents,
   };
   addRootFile('INDEX.md', `${indexLines.join('\n')}\n`);
   addRootFile('export-report.json', JSON.stringify(report, null, 2));
-  addRootFile('README.txt', `Feishu Grabber — Wiki Tree Backup\n\nRoot: ${rootUrl.href}\nDocuments processed: ${documents.length}\nGenerated: ${report.generatedAt}\n\nOpen INDEX.md to browse exported documents, or inspect export-report.json for per-document integrity checks.\n`);
+  addRootFile('README.txt', `Feishu Grabber — Wiki Tree Backup\n\nRoot: ${rootUrl.href}\nWiki scope: ${report.scope.verdict}\nDocuments processed: ${documents.length}\nGenerated: ${report.generatedAt}\n\nOpen INDEX.md to browse exported documents, or inspect export-report.json for per-document integrity checks.\n`);
   stage(0.97, 'Preparing batch archive');
   return { title: `${rootTitle} (Wiki)`, files, report, totalBytes };
 }

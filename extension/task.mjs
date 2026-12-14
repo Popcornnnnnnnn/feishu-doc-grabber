@@ -78,7 +78,7 @@ async function refreshSource() {
       : (await chrome.tabs.query({ active: true, ...(sourceWindowId === undefined ? { currentWindow: true } : { windowId: sourceWindowId }) }))[0];
     if (revision !== sourceRevision) return;
     sourceWindowId = tab?.windowId ?? sourceWindowId;
-    validateDocumentURL(tab?.url);
+    validateDocumentURL(tab?.url, { folder: true });
   } catch { tab = null; }
   if (revision !== sourceRevision) return;
   sourceTab = tab;
@@ -203,7 +203,8 @@ function showResult(result) {
   const docs = result.report.documents || [];
   const isBatch = docs.length > 1 || result.report.run?.mode === 'wiki-tree';
   const restrictedCount = docs.filter((d) => d.operationalStatus === 'restricted').length;
-  const worstVerdict = docs.some((d) => d.integrity?.verdict === 'incomplete') ? 'incomplete'
+  const gaps = result.report.scope?.gaps || [];
+  const worstVerdict = result.report.scope?.verdict === 'incomplete' || docs.some((d) => d.integrity?.verdict === 'incomplete') ? 'incomplete'
     : docs.some((d) => d.integrity?.verdict === 'degraded') ? 'degraded' : 'complete';
   const labels = { complete: m.resultComplete, degraded: m.resultDegraded, incomplete: m.resultIncomplete };
 
@@ -216,7 +217,8 @@ function showResult(result) {
     : m.summarySingle(result.fileCount, kb);
 
   $('checks').replaceChildren();
-  const allIssues = [];
+  const allIssues = gaps.map(({ reason, title }) => `${m.scopeGaps[reason]} · ${title}`);
+  if (gaps.length) $('summary').textContent += ` · ${allIssues[0]}`;
   if (isBatch) {
     for (const doc of docs) {
       const st = doc.operationalStatus === 'restricted' ? 'fail'
@@ -263,9 +265,20 @@ function render(state) {
   const m = t();
   const running = state?.status === 'running';
   const busy = running || state?.status === 'saving';
-  const sameDocument = !!(sourceTab && state?.source && validateDocumentURL(sourceTab.url).href === state.source.url);
+  const sameDocument = !!(sourceTab && state?.source && validateDocumentURL(sourceTab.url, { folder: true }).href === state.source.url);
   const previous = !!state?.source && !sameDocument && !busy;
-  const isWiki = Boolean(sourceTab && (() => { try { return validateDocumentURL(sourceTab.url).pathname.startsWith('/wiki/'); } catch { return false; } })());
+  const path = sourceTab ? new URL(sourceTab.url).pathname : '';
+  const isWiki = path.startsWith('/wiki/');
+  const folder = path.startsWith('/drive/folder/');
+  $('choose-files').hidden = !isWiki && !folder;
+  $('choose-files').disabled = pending || busy;
+  $('choose-files').className = folder ? '' : 'secondary';
+  $('choose-files').textContent = lang === 'zh' ? '选择文件…' : 'Choose files…';
+  $('doc-eyebrow').textContent = folder ? (lang === 'zh' ? '共享文件夹' : 'Shared folder') : m.currentDocument;
+  document.querySelector('.export-options').hidden = folder;
+  $('export-help').hidden = folder;
+  $('footer-limit').hidden = folder;
+  $('export').hidden = folder;
 
   $('document-heading').textContent = sourceTab ? cleanTitle(sourceTab.title) : m.noDocumentHeading;
   $('source').textContent = sourceTab ? new URL(sourceTab.url).hostname : '';
@@ -291,7 +304,8 @@ function render(state) {
   $('result').hidden = !sameDocument || !state?.result;
   if (sameDocument && state?.result) showResult(state.result);
   const rawMessage = sameDocument || busy ? state?.message : null;
-  const message = rawMessage ? localizeWorkerMessage(rawMessage, lang) : null;
+  const message = rawMessage ? localizeWorkerMessage(rawMessage, lang) : folder
+    ? (lang === 'zh' ? '含子目录。可按标题和修改日期筛选。' : 'Includes subfolders. Filter by title and modification date.') : null;
   status(message || (sourceTab ? m.readyStatus : m.switchStatus), sameDocument && state?.status === 'error');
 }
 
@@ -305,6 +319,7 @@ async function perform(name, data) {
   finally {
     pending = false;
     const busy = ['running', 'saving'].includes(currentState?.status);
+    $('choose-files').disabled = busy;
     $('export').disabled = busy || !sourceTab;
     $('export-scope').disabled = busy;
     $('cancel').disabled = false;
@@ -313,9 +328,15 @@ async function perform(name, data) {
   }
 }
 
+$('choose-files').addEventListener('click', async () => {
+  const source = sourceTab;
+  if (!source) return;
+  const url = chrome.runtime.getURL('extension/batch.html') + '#tab=' + source.id;
+  await chrome.tabs.create({ url });
+});
 $('export').addEventListener('click', async () => {
   await refreshSource();
-  if (sourceTab) {
+  if (sourceTab && !new URL(sourceTab.url).pathname.startsWith('/drive/folder/')) {
     const isWiki = validateDocumentURL(sourceTab.url).pathname.startsWith('/wiki/');
     const mode = isWiki ? $('export-scope').value : 'single';
     await perform('start', { source: { id: sourceTab.id, url: sourceTab.url }, mode });
@@ -341,7 +362,7 @@ chrome.runtime.onMessage.addListener((message, sender) => {
 
 // An already-installed unpacked build can receive files without bringing Chrome
 // forward. On its next user-opened popup, reload to register the new manifest.
-if (chrome.runtime.getManifest().version !== '0.3.0') {
+if (chrome.runtime.getManifest().version !== '0.4.0') {
   status('Updating Feishu Grabber. Click the toolbar icon again when it is ready.');
   chrome.runtime.reload();
 } else {

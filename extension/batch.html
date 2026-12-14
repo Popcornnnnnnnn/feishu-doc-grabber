@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Feishu Grabber</title>
+  <link rel="icon" href="../icons/32.png">
+  <link rel="stylesheet" href="task.css">
+  <link rel="stylesheet" href="batch.css">
+</head>
+<body>
+<main>
+  <header class="toolbar">
+    <img src="../icons/32.png" width="24" height="24" alt="">
+    <h1>Feishu Grabber</h1><span id="source-type"></span>
+    <button class="secondary" id="scan" disabled></button>
+  </header>
+  <h2 id="heading"></h2>
+  <p id="hint"></p>
+  <section id="gaps" hidden role="alert"></section>
+  <section id="picker" hidden>
+    <div class="filters">
+      <input id="query" type="search" autocomplete="off">
+      <label><span id="modified"></span> <input type="date" id="from"></label>
+      <label><span id="through"></span> <input type="date" id="to"></label>
+      <button class="secondary" id="clear"></button>
+    </div>
+    <div class="selection">
+      <strong id="count" aria-live="polite"></strong>
+      <button class="secondary" id="select"></button>
+      <button class="secondary" id="none"></button>
+    </div>
+    <div id="tree"></div>
+    <p id="excluded"></p>
+  </section>
+  <section id="summary">
+    <progress id="meter" max="1" hidden></progress>
+    <div id="notice" role="status"></div>
+    <div class="controls">
+      <div><strong id="formats"></strong><div id="location"></div></div>
+      <button class="secondary" id="cancel" hidden></button>
+      <button id="go" disabled></button>
+    </div>
+  </section>
+</main>
+<script type="module" src="batch.mjs"></script>
+</body>
+</html>

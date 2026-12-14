@@ -12,14 +12,44 @@ third-party service.
    **Feishu Grabber Extension** folder (the folder containing `manifest.json`).
 3. Open a Feishu or Lark document, then click **Feishu Grabber** in Chrome's
    Extensions menu. Select **Export** in the small toolbar popup. The current document is detected
-   automatically. The icon is disabled on unrelated pages; no new tab is opened.
+   automatically. The icon is disabled on unrelated pages.
 
-You can close the popup after starting an export. It continues in a hidden
+You can close the popup after starting a single-page or quick Wiki export. It continues in a hidden
 background document and saves the chosen output automatically. Reopen the popup to
 see progress, cancel, or download the result again. Keep Chrome and the source
 document open. The ZIP goes to Chrome's configured download location. Extract the whole ZIP to preserve local
 image and attachment links. **Export again** reruns the document; **Download ZIP
 again** saves the already-generated archive without fetching it again.
+
+## Choose files from a folder or Wiki
+
+Open a shared `/drive/folder/<token>` or a `/wiki/<token>` page, then select
+**Choose files…** in the popup. Keep both tabs open. The new tab reads the
+directory and selects all eligible documents. Folder checkboxes affect matching
+descendants. A Wiki page with children also has its own checkbox. Filters keep
+previous selections outside the results. Use **Clear all** before **Select
+matches** to export only the matches. Files without a known modification date
+do not match a date range. Preview a row to inspect its permissions and path.
+
+- Read, copy and download grants must be explicit. A viewer can qualify. Missing
+  flags, unsupported types and restrictions are shown separately. Some sites
+  omit grants from directory metadata, which can leave no files selectable.
+  Bitable CSV needs a declared table list. Whiteboards requiring the individual
+  page are reported as missing. No permission changes are made.
+- A missing branch, cursor loop, unread Wiki page of results, or safety limit
+  (5,000 entries or 50 levels) blocks the selection until a complete rescan.
+  The separate quick Wiki export remains limited to 30 entries and reports
+  unverified scope in the popup, badge, index and JSON.
+- Choose a writable local directory when prompted. Batch selection uses a new
+  folder there regardless of the single-page ZIP setting. It writes one document
+  at a time (100 MB per document), preserves numbered paths and reads back the
+  bytes for SHA-256 verification. Read `INDEX.md`, `export-report.json` and each
+  document's integrity checks. The batch verdict covers the selection only.
+- Stop or retry in the same tab. Retry checks the listing and grants again,
+  skips verified or restricted items and keeps the original paths. Edited files
+  are left untouched. Starting a new export or closing the tab ends this retry
+  session. No folder handle or queue is stored across sessions. Cross-document
+  links still target Feishu.
 
 ## Settings
 
@@ -48,7 +78,7 @@ Chrome and the source document must remain open during an export.
 - **Authorized-access guard:** stops immediately if document metadata marks copying, exporting, or downloading as disabled (`禁止复制`/`禁止下载`). Does not bypass permissions.
 - Bilingual **Simplified Chinese & English** UI (`Auto`, `简体中文`, `English` in Settings).
 - SSR block data with pagination, native tables, images, native file attachments, comments, embedded structured sheets, whiteboards captured as page screenshots (Chrome Debugger element capture, visible-tab crop as fallback; failures are reported, never silent), and Bitable wiki nodes exported as one CSV per data table.
-- 100 MB of uncompressed files per export. Oversized or unavailable resources are reported as missing; they never silently count as complete.
+- 100 MB of uncompressed files per quick export. Oversized or unavailable resources are reported as missing; they never silently count as complete.
 - Whiteboard structured shapes, DOM-only documents, PDF, persistent queues, and resume-after-browser-close are not included yet.
 - `complete` means all checked dimensions passed. `degraded` means a dimension
   could not be verified. `incomplete` means content is known to be missing.
