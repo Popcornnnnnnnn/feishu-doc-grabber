@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { exportDocument, validateDocumentURL, safeName } from '../extension/exporter.mjs';
+import { exportDocument, exportWikiTree, ExportRestrictedError, validateDocumentURL, safeName } from '../extension/exporter.mjs';
+import { normalizeSettings } from '../extension/settings.mjs';
 import { locateBoardBlock, stabilizeBoard } from '../extension/board-capture.mjs';
 import { fixtureTransport, sourceURL, imageBytes, attachmentBytes } from '../tests/fixtures/extension-data.mjs';
 
@@ -106,4 +107,44 @@ test('extension rejects unrelated, credential-bearing and lookalike URLs', () =>
   for (const url of ['https://feishu.cn.attacker.example/docx/abc', 'http://a.feishu.cn/docx/abc', 'https://user:secret@a.feishu.cn/docx/abc', 'https://a.feishu.cn/settings', 'javascript:alert(1)']) assert.throws(() => validateDocumentURL(url));
   assert.equal(validateDocumentURL('https://a.feishu.cn/wiki/abc?tracking=1#section').href, 'https://a.feishu.cn/wiki/abc');
   assert.equal(safeName('../CON.txt'), '_CON.txt');
+});
+
+test('extension aborts immediately on copy-locked documents without downloading media', async () => {
+  const transport = fixtureTransport({ scenario: 'copy-locked' });
+  transport.media = async () => { assert.fail('Should never download media for a copy-locked document'); };
+  await assert.rejects(
+    exportDocument({ url: sourceURL, transport }),
+    (error) => error instanceof ExportRestrictedError && error.code === 'EXPORT_RESTRICTED',
+  );
+});
+
+test('exportWikiTree exports authorized subtree with INDEX.md and skips restricted child docs', async () => {
+  const result = await exportWikiTree({
+    url: 'https://fixture.feishu.cn/wiki/WikiRoot',
+    transport: fixtureTransport({ scenario: 'wiki-tree' }),
+  });
+  const names = Object.keys(result.files);
+  assert.ok(names.includes('INDEX.md'));
+  assert.ok(names.includes('export-report.json'));
+  assert.ok(names.some((n) => n.endsWith('产品团队知识库.md')));
+  assert.ok(names.some((n) => n.endsWith('入职指南（测试样本）.md')));
+  assert.ok(names.some((n) => n.endsWith('/assets/image-1.png')));
+  assert.ok(!names.some((n) => n.includes('保密制度')));
+
+  const decoder = new TextDecoder();
+  for (const [name, bytes] of Object.entries(result.files)) {
+    if (name.endsWith('.md')) assert.ok(!decoder.decode(bytes).includes('SHOULD-NEVER-EXPORT'));
+  }
+  const indexMd = decoder.decode(result.files['INDEX.md']);
+  assert.ok(indexMd.includes('入职指南（测试样本）'));
+  assert.ok(indexMd.includes('RESTRICTED (skipped)'));
+  assert.equal(result.report.documents.length, 3);
+  assert.equal(result.report.documents.find((d) => d.operationalStatus === 'restricted')?.title, '保密制度（禁止复制）');
+});
+
+test('settings normalize language options safely', () => {
+  assert.equal(normalizeSettings({ language: 'zh' }).language, 'zh');
+  assert.equal(normalizeSettings({ language: 'en' }).language, 'en');
+  assert.equal(normalizeSettings().language, 'auto');
+  assert.throws(() => normalizeSettings({ language: 'fr' }));
 });

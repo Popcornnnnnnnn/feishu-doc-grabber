@@ -4,11 +4,8 @@ import { captureBoard } from './board-capture.mjs';
 import { normalizeSettings } from './settings.mjs';
 
 function isDocument(url) {
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === 'https:' && /\.(feishu\.cn|larkoffice\.com|larksuite\.com)$/.test(parsed.hostname)
-      && /^\/(docx|wiki|base)\/[A-Za-z0-9]+/.test(parsed.pathname);
-  } catch { return false; }
+  try { validateDocumentURL(url, { folder: true }); return true; }
+  catch { return false; }
 }
 let exportState = null;
 async function updateAction(tab) {
@@ -19,7 +16,8 @@ async function updateAction(tab) {
   catch { /* Unsupported pages never inherit an export badge. */ }
   const state = matches ? exportState : null;
   const running = ['running', 'saving'].includes(state?.status);
-  const ok = state?.status === 'complete' && state.result?.report.documents[0].integrity.verdict === 'complete';
+  const docs = state?.result?.report?.documents || [];
+  const ok = state?.status === 'complete' && state.result?.report?.scope?.verdict !== 'incomplete' && docs.length > 0 && docs.every((doc) => doc.integrity?.verdict === 'complete' && doc.operationalStatus !== 'restricted');
   const text = !state || state.status === 'cancelled' ? '' : running ? '…' : ok ? '✓' : '!';
   await Promise.all([
     isDocument(url) ? chrome.action.enable(tab.id) : chrome.action.disable(tab.id),
@@ -88,7 +86,8 @@ async function handleCommand(message, sender) {
     if (url !== validateDocumentURL(message.source.url).href) throw new Error('The source tab is showing a different document. Reopen the popup to export it.');
     await ensureExportWorker();
     const settings = normalizeSettings((await chrome.storage.local.get('settings')).settings);
-    return sendWorker('start', { source: { id: tab.id, url, title: tab.title || 'Feishu document' }, settings });
+    const mode = message.mode === 'wiki-tree' ? 'wiki-tree' : 'single';
+    return sendWorker('start', { source: { id: tab.id, url, title: tab.title || 'Feishu document' }, mode, settings });
   }
   if (['snapshot', 'cancel', 'download-again'].includes(message.command)) {
     if (!await hasExportWorker()) return { state: null };

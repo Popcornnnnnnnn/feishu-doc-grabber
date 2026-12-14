@@ -471,19 +471,200 @@ try {
   const reloadDeadline = Date.now() + 10000;
   do {
     installedUpgrade = (await cdp.send('Extensions.getExtensions')).extensions.find((extension) => extension.id === upgradeId);
-    if (installedUpgrade?.enabled && installedUpgrade.version === '0.2.7') break;
+    if (installedUpgrade?.enabled && installedUpgrade.version === '0.4.0') break;
     await new Promise((resolveWait) => setTimeout(resolveWait, 50));
   } while (Date.now() < reloadDeadline);
-  assert.ok(installedUpgrade?.enabled && installedUpgrade.version === '0.2.7', JSON.stringify(installedUpgrade));
+  assert.ok(installedUpgrade?.enabled && installedUpgrade.version === '0.4.0', JSON.stringify(installedUpgrade));
   const updatedPopup = await browser.newPage();
   sessions.push(updatedPopup);
   await updatedPopup.goto(`chrome-extension://${upgradeId}/extension/task.html`);
   const upgradedManifest = await updatedPopup.evaluate(() => chrome.runtime.getManifest());
-  assert.equal(upgradedManifest.version, '0.2.7');
+  assert.equal(upgradedManifest.version, '0.4.0');
   assert.ok(upgradedManifest.permissions.includes('offscreen'));
   assert.ok(upgradedManifest.permissions.includes('storage'));
   assert.ok(upgradedManifest.permissions.includes('debugger'));
   results.push({ scenario: 'file-only-upgrade', manifestReloadedOnNextOpen: true, offscreenPermissionRegistered: true });
+
+  // Verify copy-locked abort guard, Chinese UI, and Wiki subtree batch export in Chrome.
+  const authSource = await browser.newPage();
+  sessions.push(authSource);
+  await intercept(authSource);
+  scenario = 'copy-locked';
+  await authSource.goto(sourceURL);
+  const authSourceId = await task.evaluate(async (targetUrl) => {
+    const matches = await chrome.tabs.query({ url: 'https://fixture.feishu.cn/*' });
+    return matches.find((tab) => tab.url === targetUrl)?.id ?? matches.at(-1)?.id;
+  }, sourceURL);
+  assert.ok(Number.isInteger(authSourceId), 'Expected active Chrome tab ID for copy-locked / wiki-tree source tab.');
+  const taskBaseUrl = await task.evaluate(() => `${location.origin}/extension/task.html`);
+  // Leave the same-document URL first so task.mjs reloads with the new #tab= ID.
+  await task.goto('about:blank');
+  await task.goto(`${taskBaseUrl}#tab=${authSourceId}`);
+  await task.bringToFront();
+  await task.waitForFunction(() => !document.getElementById('export').disabled);
+  const downloadsBeforeLock = (await task.evaluate(() => chrome.downloads.search({}))).length;
+  await task.click('#export');
+  await task.waitForFunction(() => !document.getElementById('export').disabled && document.getElementById('status').classList.contains('error'), { timeout: 15000 });
+  assert.match(await task.$eval('#status', (el) => el.textContent), /only exports documents you have permission to copy or export/i);
+  assert.equal((await task.evaluate(() => chrome.downloads.search({}))).length, downloadsBeforeLock);
+  results.push({ scenario: 'copy-locked-guard', abortedWithoutDownload: true });
+
+  scenario = 'wiki-tree';
+  await task.click('#settings-open');
+  await task.select('#setting-language', 'zh');
+  await task.select('#setting-format', 'zip');
+  await task.click('#settings-save');
+  await task.waitForFunction(() => document.getElementById('settings-status').textContent.includes('已保存'));
+  await task.click('#settings-back');
+
+  await authSource.goto('https://fixture.feishu.cn/wiki/WikiRoot');
+  await task.waitForFunction(() => !document.getElementById('wiki-scope-row').hidden && !document.getElementById('export').disabled, { timeout: 10000 });
+  await task.select('#export-scope', 'wiki-tree');
+  await task.setViewport({ width: 390, height: 844 });
+  assert.equal(await task.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  await task.screenshot({ path: resolve(output, 'popup-zh-ready.png'), fullPage: true });
+
+  await task.click('#export');
+  await task.waitForFunction(() => !document.getElementById('export').disabled && document.getElementById('status').textContent.includes('ZIP 已保存'), { timeout: 30000 });
+  await task.screenshot({ path: resolve(output, 'popup-zh-wiki-done.png'), fullPage: true });
+  await task.setViewport({ width: 1100, height: 900 });
+  const wikiZip = await task.evaluate(async () => (await chrome.downloads.search({ orderBy: ['-startTime'], limit: 1 }))[0]);
+  const wikiArchive = unzipSync(new Uint8Array(await readFile(wikiZip.filename)));
+  const wikiEntries = Object.keys(wikiArchive);
+  assert.ok(wikiEntries.includes('产品团队知识库 (Wiki)/INDEX.md'));
+  assert.ok(wikiEntries.some((name) => name.endsWith('入职指南（测试样本）.md')));
+  assert.ok(wikiEntries.some((name) => name.endsWith('/assets/image-1.png')));
+  assert.ok(!wikiEntries.some((name) => name.includes('保密制度')));
+  const wikiReportKey = '产品团队知识库 (Wiki)/export-report.json';
+  assert.ok(wikiEntries.includes(wikiReportKey));
+  const wikiReport = JSON.parse(new TextDecoder().decode(wikiArchive[wikiReportKey]));
+  assert.equal(wikiReport.documents.length, 3);
+  assert.equal(wikiReport.documents.find((d) => d.operationalStatus === 'restricted')?.title, '保密制度（禁止复制）');
+  results.push({ scenario: 'wiki-tree-zh-ui', zipFiles: wikiEntries.length, authorizedExported: 2, restrictedSkipped: 1, zhViewportNoOverflow: true });
+
+  async function openBatch() {
+    await task.waitForSelector('#choose-files:not([hidden]):enabled');
+    await task.bringToFront();
+    await task.click('#choose-files');
+    const page = await (await browser.waitForTarget(t => t.url().startsWith(`chrome-extension://${id}/extension/batch.html#`), { timeout: 4000 })).asPage();
+    sessions.push(page);
+    await intercept(page);
+    await page.waitForSelector('#picker:not([hidden])', { timeout: 8000 });
+    return page;
+  }
+  const wiki = await openBatch();
+  await wiki.click('[data-item="WikiRoot"]');
+  assert.deepEqual(await wiki.$$eval('#tree input:checked', boxes => boxes.map(b => b.dataset.item)), ['WikiChild1', 'WikiLockedChild']);
+  await wiki.close();
+  sessions.pop();
+
+  scenario = 'drive-failure';
+  await authSource.goto('https://fixture.feishu.cn/drive/folder/Shared');
+  await task.waitForSelector('#export[hidden]');
+  const batch = await openBatch();
+  assert.ok(await batch.$('#gaps:not([hidden])'));
+  assert.ok(await batch.$('#go:disabled'));
+  scenario = 'drive-retry';
+  await batch.click('#scan');
+  await batch.waitForSelector('[data-item="Two"]');
+  assert.equal(await batch.$eval('#heading', e => e.textContent), '春季发布会');
+  assert.equal(await batch.evaluate(() => typeof showDirectoryPicker), 'function');
+  await batch.click('#select');
+  assert.match(await batch.$eval('#count', e => e.textContent), /4 \/ 4/);
+  await batch.click('[data-item="group-Team"]');
+  assert.match(await batch.$eval('#count', e => e.textContent), /1 \/ 4/);
+  await batch.click('[data-item="group-Team"]');
+  await batch.type('#query', '活动');
+  assert.match(await batch.$eval('#count', e => e.textContent), /筛选外已选 2/);
+  await batch.evaluate(() => {
+    const from = document.querySelector('#from');
+    from.value = '2026-07-01';
+    from.dispatchEvent(new Event('input'));
+  });
+  assert.match(await batch.$eval('#count', e => e.textContent), /筛选外已选 3/);
+  await batch.click('#clear');
+  assert.equal((await batch.$$('#tree input:disabled')).length, 3);
+  await batch.click('.row:not(.group) .inspect');
+  await batch.setViewport({ width: 390, height: 844 });
+  assert.equal(await batch.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  await batch.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]);
+  await batch.screenshot({ path: resolve(output, 'batch-mobile.png'), fullPage: true });
+  await batch.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }]);
+  await batch.setViewport({ width: 980, height: 830 });
+  await batch.screenshot({ path: resolve(output, 'batch-ready.png'), fullPage: true });
+
+  // Substitute just the chooser. Chrome writes, rereads and hashes actual
+  // files in the disposable extension origin's private filesystem.
+  await batch.evaluate(() => {
+    window.showDirectoryPicker = () => navigator.storage.getDirectory();
+  });
+  const readBatch = () => batch.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    const dir = await root.getDirectoryHandle(document.querySelector('#location').textContent);
+    async function read(path) {
+      const parts = path.split('/');
+      const file = parts.pop();
+      let parent = dir;
+      for (const part of parts) parent = await parent.getDirectoryHandle(part);
+      return (await parent.getFileHandle(file)).getFile();
+    }
+    const report = JSON.parse(await (await read('export-report.json')).text());
+    const index = await (await read('INDEX.md')).text();
+    const first = report.documents[0];
+    const markdown = await read(first.output);
+    const image = await read(first.path + '/assets/image-1.png');
+    return { report, index, body: await markdown.text(), modified: markdown.lastModified, imageSize: image.size };
+  });
+  await batch.click('#go');
+  await batch.waitForFunction(() => document.querySelector('#notice').textContent.includes('3 / 4 份'), { timeout: 12000 });
+  const partial = await readBatch();
+  assert.equal(partial.report.scope.verdict, 'incomplete');
+  assert.equal(partial.report.scope.excluded.length, 3);
+  assert.equal(partial.report.documents[2].status, 'failed');
+  assert.ok(partial.body.includes('LAST-PAGE-SENTINEL') && partial.body.includes('COMMENT-SENTINEL'));
+  assert.equal(partial.imageSize, imageBytes.byteLength);
+  assert.equal(partial.report.documents[3].integrity.route, 'bitable-csv');
+  assert.notEqual(partial.report.documents[1].path, partial.report.documents[2].path);
+  scenario = 'complete';
+  const reads = [];
+  authSource.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith('/docx/')) reads.push(path);
+  });
+  await batch.click('#go');
+  await batch.waitForFunction(() => document.querySelector('#notice').textContent.includes('4 / 4 份'), { timeout: 12000 });
+  const final = await readBatch();
+  assert.equal(final.report.scope.verdict, 'complete');
+  assert.deepEqual(reads, ['/docx/Two']);
+  assert.equal(final.modified, partial.modified);
+  assert.equal(final.report.documents[2].path, partial.report.documents[2].path);
+  assert.ok(final.index.includes('活动方案'));
+  const preserved = await batch.evaluate(async () => {
+    const { folderWriter } = await import('./batch-run.mjs');
+    const root = await navigator.storage.getDirectory();
+    const write = folderWriter(root);
+    const encode = value => new TextEncoder().encode(value);
+    await write('test.md', encode('Original'));
+    const file = await root.getFileHandle('test.md');
+    const stream = await file.createWritable();
+    await stream.write('Edited');
+    await stream.close();
+    try { await write('test.md', encode('Replacement')); }
+    catch { return (await file.getFile()).text(); }
+    return null;
+  });
+  assert.equal(preserved, 'Edited');
+  await batch.screenshot({ path: resolve(output, 'batch-complete.png'), fullPage: true });
+  results.push({ scenario: 'batch-selection-and-repair', recoveredInPlace: true, onlyFailedRetried: true, chooser: 'OPFS' });
+  await batch.close();
+  sessions.pop();
+  await task.bringToFront();
+
+  await task.click('#settings-open');
+  await task.select('#setting-language', 'auto');
+  await task.click('#settings-save');
+  await task.waitForFunction(() => document.getElementById('settings-status').textContent.startsWith('Settings saved'));
+  await task.click('#settings-back');
   assert.ok(csrfChecked >= 2);
   assert.deepEqual(errors, []);
   const launchArgs = browser.process().spawnargs;
