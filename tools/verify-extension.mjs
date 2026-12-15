@@ -555,7 +555,7 @@ try {
     return page;
   }
   const wiki = await openBatch();
-  await wiki.click('.row:not(.group) .inspect');
+  await wiki.click('.row:has([data-item="WikiRoot"]) .inspect');
   assert.match(await wiki.$eval('.detail', e => e.textContent), /阅读 允许 · 复制 允许 · 导出 允许/);
   await wiki.click('[data-item="WikiRoot"]');
   assert.deepEqual(await wiki.$$eval('#tree input:checked', boxes => boxes.map(b => b.dataset.item)), ['WikiChild1', 'WikiLockedChild']);

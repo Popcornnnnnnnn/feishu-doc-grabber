@@ -9,14 +9,14 @@ function permissions(records) {
   const flags = records.flatMap(r => [r, r?.actions, r?.permission, r?.permissions]).filter(Boolean);
   function state(keys) {
     const values = flags.flatMap(f => keys.filter(k => Object.hasOwn(f, k)).map(k => f[k]));
-    if (values.some(v => [false, 0, '0', 'false'].includes(v))) return 'denied';
+    if (values.some(v => [false, 0, '0', 'false', 2, '2'].includes(v))) return 'denied';
     return values.length && values.every(v => v === true) ? 'allowed' : 'unknown';
   }
-  return {
-    read: state(['read', 'can_read', 'view', 'can_view']),
-    copy: state(['copy', 'copyable', 'copy_able', 'can_copy', 'allow_copy']),
-    download: state(['download', 'can_download', 'allow_download']),
-  };
+  const noRead = flags.some(f => [f.forbid_read, f.disable_read].some(v => [true, 1, '1', 'true'].includes(v)));
+  const read = noRead ? 'denied' : state(['read', 'can_read', 'view', 'can_view']);
+  const copy = state(['copy', 'copyable', 'copy_able', 'can_copy', 'allow_copy']);
+  if (state(['export', 'can_export', 'allow_export']) === 'denied') return { read, copy, export: 'denied' };
+  return { read, copy, download: state(['download', 'can_download', 'allow_download']) };
 }
 
 export async function scanCatalog({ url, title, transport, signal = new AbortController().signal, limit = 5000, checkIds, progress = () => {} }) {
@@ -41,7 +41,7 @@ export async function scanCatalog({ url, title, transport, signal = new AbortCon
   if (first.wiki_token && first.wiki_token !== root) throw new Error('Wiki root changed.');
   const wikiParams = { space_id: first.space_id, wiki_token: root, expand_shortcut: true };
   let tree = {}, treeComplete = false;
-  if (!drive && first.space_id && first.has_child !== false && !detectExportRestriction(rootResponse)) {
+  if (!drive && first.space_id && first.has_child !== false && permissions([first, rootResponse]).read !== 'denied') {
     try {
       const info = await request('wiki/v2/tree/get_info', wikiParams);
       tree = info.data.tree || info.data;
@@ -177,8 +177,7 @@ export async function scanCatalog({ url, title, transport, signal = new AbortCon
     const tables = meta.tables || meta.detail_info?.tables;
     const knownTables = Array.isArray(tables) && tables.length && tables.every(t => tokenOK(t?.table_id) && !detectExportRestriction(t));
     let blocked = '';
-    if (records.some(r => detectExportRestriction(r) ||
-      ['view', 'copy', 'export', 'download'].some(key => r.actions?.[key] === 2))) blocked = 'restricted';
+    if (Object.values(access).includes('denied') || records.some(r => detectExportRestriction(r))) blocked = 'restricted';
     else if (!folder && (!format || (format === 'CSV' && !knownTables))) blocked = 'unsupported';
     else if (!folder && Object.values(access).includes('unknown')) {
       if (!checkIds || checkIds.has(id)) {
@@ -199,10 +198,12 @@ export async function scanCatalog({ url, title, transport, signal = new AbortCon
     };
     rows.push(row);
     progress(rows.length);
+    // A page can forbid copying while its children are independently exportable.
+    if (access.read === 'denied') return;
     if (records.some(more)) gap('pagination', row);
     const expand = drive ? folder : Boolean(tree.child_map?.[id]?.length) || ![false, 0].includes(meta.has_child);
     if (!expand) return;
-    if (row.depth >= 50 || blocked === 'restricted' || access.read === 'denied') return gap('children', row);
+    if (row.depth >= 50) return gap('children', row);
     if (rows.length >= limit) return gap('limit', row);
     try {
       let i = 0;
