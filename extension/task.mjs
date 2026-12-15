@@ -362,7 +362,7 @@ chrome.runtime.onMessage.addListener((message, sender) => {
 
 // An already-installed unpacked build can receive files without bringing Chrome
 // forward. On its next user-opened popup, reload to register the new manifest.
-if (chrome.runtime.getManifest().version !== '0.4.0') {
+if (chrome.runtime.getManifest().version !== '0.4.1') {
   status('Updating Feishu Grabber. Click the toolbar icon again when it is ready.');
   chrome.runtime.reload();
 } else {

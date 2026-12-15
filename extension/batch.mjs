@@ -102,7 +102,8 @@ function drawRow(row, members, group, depth, key) {
   tree.append(line);
   if (!group && detail === key) {
     const a = row.access;
-    const rights = [t('Read', '阅读') + ' ' + labels[a.read], t('Copy', '复制') + ' ' + labels[a.copy], t('Download', '下载') + ' ' + labels[a.download]];
+    const save = a.export ? t('Export', '导出') + ' ' + labels[a.export] : t('Download', '下载') + ' ' + labels[a.download];
+    const rights = [t('Read', '阅读') + ' ' + labels[a.read], t('Copy', '复制') + ' ' + labels[a.copy], save];
     const format = row.format === 'CSV' ? t('CSV per table', '按表导出 CSV') : t('Markdown · images · attachments · comments · tables', 'Markdown · 图片 · 附件 · 评论 · 表格');
     const lines = [row.title + (date(row) ? ' · ' + date(row) : ''), rights.join(' · '),
       row.blocked ? labels[row.blocked] : format, result?.output || row.path + '/', ...(result?.issues || [])];

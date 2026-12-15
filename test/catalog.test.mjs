@@ -206,3 +206,134 @@ test('transient comment errors can be repaired, denied comments stay degraded wi
     }
   }
 });
+
+function nativeWiki({ grant = { view: 1, copy: 1, export: 1 }, stalled = false, revoked = false, parent = {}, parentGrant } = {}) {
+  const calls = [];
+  const base = fixtureTransport({ scenario: 'wiki-tree' });
+  const node = (id, child) => ({ wiki_token: id, obj_type: 22, obj_token: 'Doc' + id, has_child: child, child_paging: null });
+  const root = { ...node('Root', true), space_id: 'Space', ...parent };
+  const children = { One: node('One', false), Two: node('Two', false) };
+  if (revoked) children.Two.can_download = false;
+  const transport = { ...base, async request(url, options) {
+    const { pathname, searchParams } = new URL(url);
+    const ok = data => JSON.stringify({ code: 0, data });
+    if (pathname.endsWith('/get_node/')) return ok(root);
+    if (pathname.endsWith('/get_info/')) return ok({ tree: { child_map: { Root: ['One'] }, nodes: { One: children.One } } });
+    if (pathname.endsWith('/get_node_child/')) return ok({ Root: Object.values(children) });
+    if (pathname.endsWith('/get_node_child_paging_v2/')) {
+      const label = searchParams.get('last_label');
+      calls.push(label);
+      const list = !label ? ['One'] : label === 'a+b' ? [] : ['Two'];
+      return ok({ node_list: list, nodes: children, has_more: label !== 'last', last_label: !label || stalled ? 'a+b' : 'last' });
+    }
+    if (pathname.endsWith('/permission/document/actions/state/')) {
+      const body = JSON.parse(options.body);
+      calls.push(body.token);
+      assert.equal(options.method, 'POST');
+      assert.deepEqual(body.actions, ['view', 'copy', 'export']);
+      assert.equal(body.type, 22);
+      if (grant === null) throw new Error('Unavailable');
+      return ok({ actions: body.token === 'DocRoot' ? parentGrant ?? grant : grant });
+    }
+    throw new Error('Unexpected request');
+  } };
+  return { calls, transport };
+}
+
+const wikiURL = 'https://fixture.feishu.cn/wiki/Root';
+test('native Wiki resolves object permissions and follows labels past an empty intermediate page', async () => {
+  const { calls, transport } = nativeWiki();
+  const { rows, gaps } = await scanCatalog({ url: wikiURL, transport });
+  assert.deepEqual(gaps, []);
+  assert.deepEqual(rows.map(row => [row.id, row.blocked]), [['Root', ''], ['One', ''], ['Two', '']]);
+  assert.deepEqual(calls.filter(s => !s?.startsWith('Doc')), [null, 'a+b', 'last']);
+  assert.deepEqual(calls.filter(s => s?.startsWith('Doc')).sort(), ['DocOne', 'DocRoot', 'DocTwo']);
+});
+
+test('permission errors, unknown values and explicit denials never authorize an export', async () => {
+  for (const [grant, reason] of [[null, 'unknown'], [{ view: 1, copy: 1 }, 'unknown'],
+    [{ view: 1, copy: 1, export: 3 }, 'unknown'], [{ view: 1, copy: 2, export: 1 }, 'restricted'],
+    [{ view: 1, copy: 1, export: 2 }, 'restricted'], [{ view: 2, copy: 1, export: 1 }, 'restricted']]) {
+    const { transport } = nativeWiki({ grant });
+    const { rows } = await scanCatalog({ url: wikiURL, transport });
+    assert.equal(rows[0].blocked, reason);
+  }
+  const { transport, calls } = nativeWiki({ revoked: true });
+  const { rows } = await scanCatalog({ url: wikiURL, transport });
+  assert.equal(rows.at(-1).blocked, 'restricted');
+  assert.ok(!calls.includes('DocTwo'));
+});
+
+test('export restrictions on a readable Wiki parent leave authorized children selectable', async () => {
+  for (const options of [
+    { parent: { actions: { view: true, copy: false } } },
+    { parent: { actions: { view: 1, export: 2 } } },
+    { parentGrant: { view: 1, copy: 1, export: 2 } },
+  ]) {
+    const { transport } = nativeWiki(options);
+    const catalog = await scanCatalog({ url: wikiURL, transport });
+    assert.deepEqual(catalog.gaps, []);
+    assert.equal(catalog.rows[0].blocked, 'restricted');
+    const batch = createBatch(catalog, new Set(['Root', 'One', 'Two']), () => {});
+    assert.deepEqual(batch.plan.map(row => row.id), ['One', 'Two']);
+  }
+});
+
+test('a denied Wiki read excludes the branch without a listing failure', async () => {
+  for (const options of [{ parent: { view: 2 } }, { parentGrant: { view: 2, copy: 1, export: 1 } }]) {
+    const { transport, calls } = nativeWiki(options);
+    const { rows, gaps } = await scanCatalog({ url: wikiURL, transport });
+    assert.deepEqual(gaps, []);
+    assert.deepEqual(rows.map(row => row.blocked), ['restricted']);
+    assert.ok(!calls.includes(null));
+  }
+});
+
+test('numeric denials anywhere in directory permissions take precedence over an affirmative probe', async () => {
+  for (const key of ['view', 'copy', 'export', 'download']) {
+    for (const field of [null, 'actions', 'permission', 'permissions']) {
+      const flags = { [key]: 2 };
+      const { transport, calls } = nativeWiki({ parent: field ? { [field]: flags } : flags });
+      const { rows } = await scanCatalog({ url: wikiURL, transport });
+      assert.equal(rows[0].blocked, 'restricted', (field || 'node') + '.' + key);
+      assert.ok(!calls.includes('DocRoot'));
+    }
+  }
+});
+
+test('repeating native Wiki label leaves a gap even when earlier rows are eligible', async () => {
+  const { transport } = nativeWiki({ stalled: true });
+  const catalog = await scanCatalog({ url: wikiURL, transport });
+  assert.ok(catalog.gaps.some(gap => gap.reason === 'pagination'));
+  assert.throws(() => createBatch(catalog, new Set(['One']), () => {}), /Incomplete directory/);
+});
+
+test('a document export grant is rechecked only for queued Wiki files and can be revoked', async () => {
+  const { transport } = nativeWiki();
+  const catalog = await scanCatalog({ url: wikiURL, transport });
+  assert.deepEqual(catalog.rows[1].access, { read: 'allowed', copy: 'allowed', export: 'allowed' });
+  const batch = createBatch(catalog, new Set(['One']), () => {});
+  const run = ({ transport }) => batch.run({ source: { url: wikiURL }, transport, signal: new AbortController().signal, progress: () => {} });
+  await run(nativeWiki({ grant: null }));
+  assert.equal(batch.pending().length, 1);
+  const denied = nativeWiki({ grant: { view: 1, copy: 1, export: 2 } });
+  await run(denied);
+  assert.deepEqual(denied.calls.filter(s => s?.startsWith('Doc')), ['DocOne']);
+  assert.equal(batch.results.get('One').status, 'restricted');
+  assert.equal(batch.pending().length, 0);
+});
+
+test('Drive fills missing grants by document token without probing restricted items', async () => {
+  const transport = fixtureTransport();
+  const request = transport.request;
+  const checks = [];
+  transport.request = async (url, options) => {
+    if (!url.endsWith('/permission/document/actions/state/')) return request(url, options);
+    checks.push(JSON.parse(options.body).token);
+    return JSON.stringify({ code: 0, data: { actions: { view: 1, copy: 1, export: 1, edit: 2 } } });
+  };
+  const catalog = await scanCatalog({ ...source, transport });
+  assert.deepEqual(checks, ['Unknown']);
+  assert.equal(catalog.rows.find(row => row.id === 'Unknown').blocked, '');
+  assert.equal(catalog.rows.find(row => row.id === 'Locked').blocked, 'restricted');
+});

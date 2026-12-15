@@ -31,9 +31,10 @@ previous selections outside the results. Use **Clear all** before **Select
 matches** to export only the matches. Files without a known modification date
 do not match a date range. Preview a row to inspect its permissions and path.
 
-- Read, copy and download grants must be explicit. A viewer can qualify. Missing
-  flags, unsupported types and restrictions are shown separately. Some sites
-  omit grants from directory metadata, which can leave no files selectable.
+- A viewer can qualify with explicit read, copy and download grants. If the
+  directory omits grants, the extension asks the same site for each document's
+  view, copy and export rights. Preview shows which operation was checked.
+  Denials take precedence. Missing answers and unsupported types stay excluded.
   Bitable CSV needs a declared table list. Whiteboards requiring the individual
   page are reported as missing. Open the original document and use single-page
   export with screenshots enabled to capture them. No permission changes are made.
