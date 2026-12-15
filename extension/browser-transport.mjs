@@ -3,13 +3,14 @@ import { validateDocumentURL } from './access.mjs';
 // Runs in the source tab's isolated world. Session cookies stay in Chrome.
 // Only these read endpoints are exposed; this is not an arbitrary request bridge.
 async function readFromPage(expectedOrigin, url, options, requestId) {
-  const allowed = /^\/space\/api\/(?:explorer\/v3\/children\/list\/|wiki\/v2\/tree\/(?:get_node|get_info|get_node_child)\/?|docx\/pages\/client_vars|comment\/(?:commentid\/all|batch)|v3\/sheet\/(?:resource\/?|client_vars|formula\/data_block)|bitable\/[^/]+\/tablesv3\/?|v1\/bitable\/[^/]+\/records)$/;
+  const allowed = /^\/space\/api\/(?:explorer\/v3\/children\/list\/|wiki\/v2\/tree\/(?:get_node|get_info|get_node_child|get_node_child_paging_v2)\/?|docx\/pages\/client_vars|comment\/(?:commentid\/all|batch)|v3\/sheet\/(?:resource\/?|client_vars|formula\/data_block)|bitable\/[^/]+\/tablesv3\/?|v1\/bitable\/[^/]+\/records)$/;
   const target = new URL(url);
+  const permissionCheck = target.pathname === '/space/api/suite/permission/document/actions/state/' && options.method === 'POST';
   if (location.origin !== expectedOrigin || target.origin !== expectedOrigin
-      || (!/^\/(docx|wiki|docs|base)\/[A-Za-z0-9]+\/?$/.test(target.pathname) && !allowed.test(target.pathname))) {
+      || (!/^\/(docx|wiki|docs|base)\/[A-Za-z0-9]+\/?$/.test(target.pathname) && !allowed.test(target.pathname) && !permissionCheck)) {
     throw new Error('The source tab changed or the request is outside this document site.');
   }
-  if (options.method === 'POST' && !/^\/space\/api\/(comment\/|v3\/sheet\/|bitable\/[^/]+\/tablesv3)/.test(target.pathname)) {
+  if (options.method === 'POST' && !permissionCheck && !/^\/space\/api\/(comment\/|v3\/sheet\/|bitable\/[^/]+\/tablesv3)/.test(target.pathname)) {
     throw new Error('Unsupported document request.');
   }
   const requests = globalThis.__feishuGrabberRequests ??= new Map();

@@ -471,15 +471,15 @@ try {
   const reloadDeadline = Date.now() + 10000;
   do {
     installedUpgrade = (await cdp.send('Extensions.getExtensions')).extensions.find((extension) => extension.id === upgradeId);
-    if (installedUpgrade?.enabled && installedUpgrade.version === '0.4.0') break;
+    if (installedUpgrade?.enabled && installedUpgrade.version === '0.4.1') break;
     await new Promise((resolveWait) => setTimeout(resolveWait, 50));
   } while (Date.now() < reloadDeadline);
-  assert.ok(installedUpgrade?.enabled && installedUpgrade.version === '0.4.0', JSON.stringify(installedUpgrade));
+  assert.ok(installedUpgrade?.enabled && installedUpgrade.version === '0.4.1', JSON.stringify(installedUpgrade));
   const updatedPopup = await browser.newPage();
   sessions.push(updatedPopup);
   await updatedPopup.goto(`chrome-extension://${upgradeId}/extension/task.html`);
   const upgradedManifest = await updatedPopup.evaluate(() => chrome.runtime.getManifest());
-  assert.equal(upgradedManifest.version, '0.4.0');
+  assert.equal(upgradedManifest.version, '0.4.1');
   assert.ok(upgradedManifest.permissions.includes('offscreen'));
   assert.ok(upgradedManifest.permissions.includes('storage'));
   assert.ok(upgradedManifest.permissions.includes('debugger'));
@@ -509,7 +509,7 @@ try {
   assert.equal((await task.evaluate(() => chrome.downloads.search({}))).length, downloadsBeforeLock);
   results.push({ scenario: 'copy-locked-guard', abortedWithoutDownload: true });
 
-  scenario = 'wiki-tree';
+  scenario = 'native-wiki';
   await task.click('#settings-open');
   await task.select('#setting-language', 'zh');
   await task.select('#setting-format', 'zip');
@@ -539,6 +539,8 @@ try {
   assert.ok(wikiEntries.includes(wikiReportKey));
   const wikiReport = JSON.parse(new TextDecoder().decode(wikiArchive[wikiReportKey]));
   assert.equal(wikiReport.documents.length, 3);
+  assert.equal(wikiReport.documents[0].integrity.verdict, 'complete');
+  assert.deepEqual(wikiReport.scope.gaps, []);
   assert.equal(wikiReport.documents.find((d) => d.operationalStatus === 'restricted')?.title, '保密制度（禁止复制）');
   results.push({ scenario: 'wiki-tree-zh-ui', zipFiles: wikiEntries.length, authorizedExported: 2, restrictedSkipped: 1, zhViewportNoOverflow: true });
 
@@ -553,6 +555,8 @@ try {
     return page;
   }
   const wiki = await openBatch();
+  await wiki.click('.row:not(.group) .inspect');
+  assert.match(await wiki.$eval('.detail', e => e.textContent), /阅读 允许 · 复制 允许 · 导出 允许/);
   await wiki.click('[data-item="WikiRoot"]');
   assert.deepEqual(await wiki.$$eval('#tree input:checked', boxes => boxes.map(b => b.dataset.item)), ['WikiChild1', 'WikiLockedChild']);
   await wiki.close();

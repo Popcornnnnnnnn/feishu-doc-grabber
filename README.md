@@ -172,7 +172,9 @@ feishu-grab <url> --browser isolated --format pdf --out ./exports
 From a shared `/drive/folder/` page or a Wiki page, use **Choose files…** to
 select nested folders, filter by title and modification date, and preview formats
 and paths. Choose a local directory and keep both tabs open. Retry unfinished
-items there without re-exporting verified files. Unknown grants are excluded.
+items there without re-exporting verified files. When directory permissions
+are missing, the extension checks each document's view, copy and export rights
+on the same site. Denied or unverified documents stay excluded.
 The CLI's `--folder` still specifies the local destination.
 
 Build the extension with `npm run build:extension`. Load the generated

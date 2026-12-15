@@ -19,7 +19,7 @@ function permissions(records) {
   };
 }
 
-export async function scanCatalog({ url, title, transport, signal = new AbortController().signal, limit = 5000, progress = () => {} }) {
+export async function scanCatalog({ url, title, transport, signal = new AbortController().signal, limit = 5000, checkIds, progress = () => {} }) {
   const source = validateDocumentURL(url, { folder: true });
   const drive = source.pathname.startsWith('/drive/folder/');
   if (!drive && !source.pathname.startsWith('/wiki/')) throw new Error('Open a shared folder or a Wiki page.');
@@ -73,15 +73,29 @@ export async function scanCatalog({ url, title, transport, signal = new AbortCon
   }
 
   const wikiId = entry => typeof entry === 'string' ? entry : entry?.wiki_token || entry?.node_token;
-  async function* wikiChildren(parent, hasChildren) {
+  async function* wikiChildren(parent, meta) {
     const id = parent.id;
+    const hasChildren = Boolean(meta.has_child);
     const cached = tree.child_map?.[id];
+    const paged = Object.hasOwn(meta, 'child_paging') || Object.hasOwn(first, 'child_paging');
     const hints = new Map((Array.isArray(cached) ? cached : []).map(entry => [wikiId(entry), entry]));
     const cursors = new Set();
     let cursor, count = 0;
     while (true) {
       let list, pool, next, complete;
-      if (treeComplete && Array.isArray(cached) && (cached.length || !hasChildren)) {
+      if (paged) {
+        // The ordinary child list is a snapshot without an end marker.
+        if (!tokenOK(meta.obj_token) || !Number.isInteger(meta.obj_type)) return gap('metadata', parent);
+        const params = { wiki_token: id, obj_token: meta.obj_token, obj_type: meta.obj_type, length: 100, rank: 1, asc: false };
+        if (cursor) params.last_label = cursor;
+        const response = await request('wiki/v2/tree/get_node_child_paging_v2', params);
+        const { data } = response;
+        list = data.node_list;
+        pool = data.nodes;
+        if (typeof data.has_more !== 'boolean') return gap('pagination', parent);
+        next = data.last_label;
+        complete = data.has_more === false && !more(response) && !more(data);
+      } else if (treeComplete && Array.isArray(cached) && (cached.length || !hasChildren)) {
         list = cached;
         complete = true;
       } else {
@@ -99,6 +113,11 @@ export async function scanCatalog({ url, title, transport, signal = new AbortCon
       for (const entry of list) {
         const child = wikiId(entry);
         if (!tokenOK(child)) { gap('metadata', parent); continue; }
+        if (paged && (typeof entry !== 'string' || pool?.[child]?.wiki_token !== child
+          || (pool[child].parent_wiki_token && pool[child].parent_wiki_token !== id))) {
+          gap('metadata', parent);
+          continue;
+        }
         const hint = hints.get(child);
         hints.delete(child);
         const item = typeof entry === 'string' ? pool?.[child] || tree.nodes?.[child] || hint : entry;
@@ -117,6 +136,29 @@ export async function scanCatalog({ url, title, transport, signal = new AbortCon
     }
   }
 
+  async function documentAccess(token, type) {
+    if (!tokenOK(token) || ![2, 8, 22].includes(type)) return;
+    const endpoint = new URL('/space/api/suite/permission/document/actions/state/', source);
+    let response;
+    try {
+      response = JSON.parse(await transport.request(endpoint.href, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ token, type, actions: ['view', 'copy', 'export'] }),
+      }));
+    } catch {
+      signal.throwIfAborted();
+      return;
+    }
+    signal.throwIfAborted();
+    if (response?.code !== 0 || !response.data?.actions) return;
+    const { actions } = response.data;
+    // This endpoint reports document export rights, not raw file downloads.
+    const state = value => value === 1 ? 'allowed' : value === 2 ? 'denied' : 'unknown';
+    const access = { read: state(actions.view), copy: state(actions.copy), export: state(actions.export) };
+    if (detectExportRestriction(response) || actions.download === 2) access.export = 'denied';
+    return access;
+  }
+
   async function visit({ id, item, prior, hint }, parent, index) {
     signal.throwIfAborted();
     if (seen.has(id)) return gap('repeat', parent);
@@ -131,13 +173,21 @@ export async function scanCatalog({ url, title, transport, signal = new AbortCon
     if (!tokenOK(object) || (!drive && records.some(r => r.wiki_token && r.wiki_token !== id))) return gap('metadata', parent || { title: 'Wiki', url: source.href });
     const pathType = !drive ? 'wiki' : folder ? 'drive/folder' : kind === 'bitable' ? 'base' : kind;
     const format = ['docx', 'docs'].includes(kind) ? 'MD' : kind === 'bitable' ? 'CSV' : '';
-    const access = permissions(records);
+    let access = permissions(records);
     const tables = meta.tables || meta.detail_info?.tables;
     const knownTables = Array.isArray(tables) && tables.length && tables.every(t => tokenOK(t?.table_id) && !detectExportRestriction(t));
     let blocked = '';
-    if (records.some(r => detectExportRestriction(r))) blocked = 'restricted';
+    if (records.some(r => detectExportRestriction(r) ||
+      ['view', 'copy', 'export', 'download'].some(key => r.actions?.[key] === 2))) blocked = 'restricted';
     else if (!folder && (!format || (format === 'CSV' && !knownTables))) blocked = 'unsupported';
-    else if (!folder && !Object.values(access).every(a => a === 'allowed')) blocked = 'unknown';
+    else if (!folder && Object.values(access).includes('unknown')) {
+      if (!checkIds || checkIds.has(id)) {
+        const token = drive ? object : meta.obj_token;
+        access = await documentAccess(token, Number(drive ? meta.type : meta.obj_type)) ?? access;
+      }
+      if (Object.values(access).includes('denied')) blocked = 'restricted';
+      else if (Object.values(access).includes('unknown')) blocked = 'unknown';
+    }
     const name = safeName(meta.title || meta.name || id).toWellFormed();
     const segment = String(index).padStart(2, '0') + '-' + [...name].slice(0, 48).join('').replace(/[. ]+$/, '');
     const row = {
@@ -156,7 +206,7 @@ export async function scanCatalog({ url, title, transport, signal = new AbortCon
     if (rows.length >= limit) return gap('limit', row);
     try {
       let i = 0;
-      for await (const child of drive ? driveChildren(row) : wikiChildren(row, Boolean(meta.has_child))) {
+      for await (const child of drive ? driveChildren(row) : wikiChildren(row, meta)) {
         if (rows.length >= limit) {
           if (!gaps.some(g => g.reason === 'limit')) gap('limit', row);
           break;

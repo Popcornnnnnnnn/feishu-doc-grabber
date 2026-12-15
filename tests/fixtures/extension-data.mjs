@@ -42,6 +42,17 @@ export function responseFor(url, { scenario = 'complete' } = {}) {
   }
   if (target.pathname === '/docx/Two' && scenario === 'drive-retry') return { status: 503, body: '{}' };
 
+  if (target.pathname === '/space/api/suite/permission/document/actions/state/') {
+    const actions = scenario === 'native-wiki' ? { view: 1, copy: 1, export: 1 } : {};
+    return { body: JSON.stringify({ code: 0, data: { actions } }) };
+  }
+  if (target.pathname === '/space/api/wiki/v2/tree/get_node_child_paging_v2/') {
+    const last = target.searchParams.get('last_label') === 'tail';
+    const wiki_token = last ? 'WikiLockedChild' : 'WikiChild1';
+    const obj_token = last ? 'DocLocked' : 'DocChild1';
+    const nodes = { [wiki_token]: { wiki_token, obj_token, obj_type: 22, has_child: false } };
+    return { body: JSON.stringify({ code: 0, data: { node_list: [wiki_token], nodes, has_more: !last, last_label: last ? '' : 'tail' } }) };
+  }
   if (target.pathname.startsWith('/space/api/wiki/v2/tree/get_node_child')) {
     const next = target.searchParams.get('page_token');
     const data = next === 'tail'
@@ -57,7 +68,7 @@ export function responseFor(url, { scenario = 'complete' } = {}) {
         data: {
           tree: {
             nodes: {
-              WikiRoot: { wiki_token: 'WikiRoot', title: '产品团队知识库', actions: reader, obj_type: 22, obj_token: 'DocRoot', has_child: true },
+              WikiRoot: { wiki_token: 'WikiRoot', title: '产品团队知识库', obj_type: 22, obj_token: 'DocRoot', has_child: true },
               WikiChild1: { wiki_token: 'WikiChild1', title: '入职指南（测试样本）', actions: reader, obj_type: 22, obj_token: 'DocChild1', has_child: false },
               WikiLockedChild: { wiki_token: 'WikiLockedChild', title: '保密制度（禁止复制）', actions: reader, obj_type: 22, obj_token: 'DocLocked', has_child: false },
             },
@@ -71,7 +82,7 @@ export function responseFor(url, { scenario = 'complete' } = {}) {
     const token = target.searchParams.get('wiki_token');
     if (scenario === 'wiki-tree' || ['WikiRoot', 'WikiChild1', 'WikiLockedChild'].includes(token)) {
       const map = {
-        WikiRoot: { space_id: 'spcDemo', wiki_token: 'WikiRoot', actions: reader, obj_type: 22, obj_token: 'DocRoot', title: '产品团队知识库', has_child: true },
+        WikiRoot: { space_id: 'spcDemo', wiki_token: 'WikiRoot', ...(scenario === 'native-wiki' ? { child_paging: null } : { actions: reader }), obj_type: 22, obj_token: 'DocRoot', title: '产品团队知识库', has_child: true },
         WikiChild1: { space_id: 'spcDemo', wiki_token: 'WikiChild1', actions: reader, obj_type: 22, obj_token: 'DocChild1', title: '入职指南（测试样本）', has_child: false },
         WikiLockedChild: { space_id: 'spcDemo', wiki_token: 'WikiLockedChild', actions: reader, obj_type: 22, obj_token: 'DocLocked', title: '保密制度（禁止复制）', has_child: false },
       };

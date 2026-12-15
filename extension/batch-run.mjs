@@ -74,7 +74,7 @@ export function createBatch(catalog, selected, write) {
   async function run({ source, transport, signal, progress }) {
     const queue = pending();
     // Check membership and effective grants again, including on retries.
-    const fresh = await scanCatalog({ ...source, transport, signal });
+    const fresh = await scanCatalog({ ...source, transport, signal, checkIds: new Set(queue.map(row => row.id)) });
     if (fresh.gaps.length) throw new Error('Directory scan is incomplete. Check the source and try again.');
     const lookup = new Map(fresh.rows.map(row => [row.id, row]));
     try {

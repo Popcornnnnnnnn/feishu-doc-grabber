@@ -154,7 +154,7 @@ export async function exportBitableCSV({ url, sourceQuery = null, appToken, hint
   const integrity = { schemaVersion: 1, verdict, route: 'bitable-csv', checks, evidence: { media: {}, tables: tablesEvidence } };
   const report = {
     schemaVersion: 1, generatedAt: new Date().toISOString(),
-    run: { format: 'csv', client: 'chrome-extension', version: '0.4.0' },
+    run: { format: 'csv', client: 'chrome-extension', version: '0.4.1' },
     documents: [{ url: url.href, title, output: 'tables/', operationalStatus: failed ? 'partial' : 'success', integrity, issues }],
   };
   addFile('export-report.json', JSON.stringify(report, null, 2));
@@ -432,7 +432,7 @@ export async function exportDocument({ url: value, transport, batchNode, capture
   integrity.evidence.missingBlocks = missingBlocks.length;
   integrity.evidence.boardCaptures = boardCaptures;
   if (missingBlocks.length) integrity.verdict = 'incomplete';
-  const report = { schemaVersion: 1, generatedAt: new Date().toISOString(), run: { format: 'md', client: 'chrome-extension', version: '0.4.0' }, documents: [{ url: url.href, title, output: `${title}.md`, operationalStatus: 'success', integrity, issues }] };
+  const report = { schemaVersion: 1, generatedAt: new Date().toISOString(), run: { format: 'md', client: 'chrome-extension', version: '0.4.1' }, documents: [{ url: url.href, title, output: `${title}.md`, operationalStatus: 'success', integrity, issues }] };
   addFile(`${title}.md`, `# ${title}\n\n${body}\n`);
   addFile('export-report.json', JSON.stringify(report, null, 2));
   addFile('README.txt', `Feishu Grabber\n\nSource: ${url.href}\nExported: ${report.generatedAt}\nIntegrity: ${integrity.verdict}\n\nKeep this folder together so images and attachments remain available.\nOpen export-report.json for all checks.\n${issues.length ? '\nIssues:\n' + issues.map((issue) => '- ' + issue).join('\n') : ''}\n`);
@@ -523,7 +523,7 @@ export async function exportWikiTree({ url: value, transport, captureBoards = tr
 
   const report = {
     schemaVersion: 1, generatedAt: new Date().toISOString(),
-    run: { format: 'md', mode: 'wiki-tree', client: 'chrome-extension', version: '0.4.0', maxDocs: cap },
+    run: { format: 'md', mode: 'wiki-tree', client: 'chrome-extension', version: '0.4.1', maxDocs: cap },
     scope: { verdict: gaps.length ? 'incomplete' : 'complete', processed: plan.length, gaps },
     documents,
   };
